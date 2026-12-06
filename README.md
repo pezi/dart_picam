@@ -1,0 +1,225 @@
+# dart_picam
+
+Raspberry Pi camera for Dart: photos, videos, camera information and a live
+frame stream, without a desktop and without Python.
+
+## 📖 Introduction
+
+**dart_picam** talks to the camera through [libcamera](https://libcamera.org),
+the same library `rpicam-apps` and the Python packages `picamera2` /
+`picamzero` use. libcamera only has a C++ API, so the package brings a small
+native library, `libpicam.so`, that wraps it in a plain C ABI and is called
+with `dart:ffi`.
+
+* **Photos** as JPEG at full sensor resolution, to a file or into memory
+* **Videos** with the H.264 hardware encoder, as `.mp4` or raw `.h264`
+* **Camera information**: model, sensor size, sensor modes with their frame
+  rates, supported controls
+* **Live stream** as RGBA frames, ready for `ui.decodeImageFromPixels`, for
+  example in a [flutter-pi](https://github.com/ardera/flutter-pi) app
+* **Controls**: brightness, contrast, saturation, sharpness, exposure time,
+  gain, white balance, zoom, flip, focus
+* No preview window: the package is made for systems without a desktop
+
+```dart
+import 'package:dart_picam/dart_picam.dart';
+
+Future<void> main() async {
+  print(Picam.cameras.first);
+
+  final camera = PiCamera.open();
+  await camera.takePhoto('photo.jpg');
+  await camera.recordVideo('video.mp4', duration: const Duration(seconds: 5));
+  await camera.dispose();
+}
+```
+
+## 🏗 Installation
+
+Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
+
+1. Install the build tools and the libcamera headers:
+
+   ```bash
+   sudo apt install -y cmake g++ pkg-config libcamera-dev libjpeg-dev
+   ```
+
+2. Add the package to your project:
+
+   ```bash
+   dart pub add dart_picam
+   ```
+
+3. Build the native library:
+
+   ```bash
+   dart run dart_picam:build_native
+   ```
+
+   This creates `native/build/libpicam.so` inside the package, where
+   dart_picam finds it.
+
+Check the camera with `rpicam-hello --list-cameras` first if nothing is found.
+
+### 📚 Why the library is built on the Pi
+
+libcamera does not keep a stable binary interface: every release has a new
+library name (`libcamera.so.0.5`, `libcamera.so.0.8`, ...). A prebuilt
+`libpicam.so` would only work with exactly one release of Raspberry Pi OS.
+For the same reason **rebuild the library after a system update that brings
+a new libcamera**; dart_picam tells you when the library no longer loads.
+
+### How the library is found
+
+In this order:
+
+1. `Picam.setCustomLibrary('/path/to/libpicam.so')`
+2. the environment variable `PICAM_LIBRARY`
+3. the directory of the executable (a flutter-pi bundle, or a program built
+   with `dart compile exe`)
+4. the flutter-pi asset bundle directory
+5. `native/build` of the package (after `build_native`)
+6. the working directory
+7. the system library path (`LD_LIBRARY_PATH`, `/usr/local/lib`, ...)
+
+## 🪧 Examples
+
+### Camera information
+
+```dart
+for (final camera in Picam.cameras) {
+  print('${camera.model} ${camera.pixelArraySize}');
+  for (final mode in camera.modes ?? const <SensorMode>[]) {
+    print('  $mode');
+  }
+}
+```
+
+```
+ov5647 2592x1944
+  640x480 10-bit SGBRG10_CSI2P @ 62.50 fps, crop (16, 0)/2560x1920
+  1296x972 10-bit SGBRG10_CSI2P @ 46.34 fps, crop (0, 0)/2592x1944
+  1920x1080 10-bit SGBRG10_CSI2P @ 32.81 fps, crop (348, 434)/1928x1080
+  2592x1944 10-bit SGBRG10_CSI2P @ 15.63 fps, crop (0, 0)/2592x1944
+```
+
+### Photos
+
+```dart
+final camera = PiCamera.open();
+
+await camera.takePhoto('full.jpg');
+await camera.takePhoto('small.jpg', size: const Resolution(1296, 972), quality: 85);
+final Uint8List jpeg = await camera.capturePhoto();
+
+// shot-0001.jpg ... shot-0010.jpg, one every two seconds
+await camera.captureSequence('shot.jpg', count: 10, interval: const Duration(seconds: 2));
+```
+
+### Videos
+
+```dart
+final stats = await camera.recordVideo('video.mp4', duration: const Duration(seconds: 10));
+print(stats);
+
+await camera.startRecording('long.h264', size: Resolution.fullHd);
+// ...
+await camera.stopRecording();
+```
+
+`.mp4` files are complete only after `stopRecording()`. A raw `.h264` stream
+stays usable when the program is killed, and can be put into a container
+later (`ffmpeg -framerate 30 -i long.h264 -c copy long.mp4`).
+
+### Controls
+
+```dart
+camera.brightness = 0.1;                                  // -1.0 .. 1.0
+camera.contrast = 1.2;
+camera.greyscale = true;
+camera.whiteBalance = WhiteBalance.daylight;
+camera.exposureTime = const Duration(milliseconds: 10);   // null = automatic
+camera.analogueGain = 2.0;                                // null = automatic
+camera.zoom = 2.0;                                        // centre of the image
+camera.crop = const Rectangle(0, 0, 1296, 972);           // or any part of the sensor
+await camera.flip(horizontal: true);
+print(camera.metadata);   // exposure, gain, lux, colour temperature of the last frame
+```
+
+Controls keep their values when the camera switches between preview, photo
+and video.
+
+### Live stream
+
+```dart
+final subscription = camera.frames(size: Resolution.vga).listen((frame) {
+  // frame.pixels: width * height * 4 bytes, RGBA
+  frame.release();
+});
+```
+
+Listening starts the camera, cancelling the subscription stops it. Only the
+newest frame is delivered; a slow listener skips frames instead of falling
+behind. **Every frame has to be released.**
+
+More in the [example](example) directory: `camera_info.dart`,
+`take_photo.dart`, `record_video.dart`, `frame_stream.dart`, `timelapse.dart`.
+
+## 🍓 flutter-pi
+
+[example/flutter_pi_camera](example/flutter_pi_camera) is a Flutter app with
+a live preview, photo and record buttons. Its `PicamPreview` widget turns
+each frame into a `ui.Image`:
+
+```dart
+PicamPreview(camera: camera, size: Resolution.vga)
+```
+
+Hints for Flutter apps:
+
+* Use `PiCamera.openAsync()` and `Picam.listCameras()`; the synchronous
+  variants block for a few hundred milliseconds.
+* Call `Picam.reset()` first in `main()`. After a hot restart the native
+  library is still loaded and may hold the camera of the previous run.
+* Copy `libpicam.so` next to the app's asset bundle; see the README of the
+  example.
+
+## ⏱️ How it works
+
+* All blocking camera operations (configure, start, capture, stop) run in a
+  short lived helper isolate, so the calling isolate stays responsive. The
+  native library is thread safe and a camera can be used from any isolate.
+* Photos use a full resolution still configuration. If a preview is running,
+  the camera switches mode for the capture and back afterwards.
+* Videos use two streams: the main stream goes straight to the hardware
+  encoder as a DMABUF (no copy), a second small stream is converted to RGBA
+  with NEON for `frames()`.
+* `frames()` is driven by a `NativeCallable.listener`; the pixel data stays
+  in native memory and is not copied on its way to Dart.
+
+## 🔬 Limitations
+
+* Video recording needs the H.264 hardware encoder of the Raspberry Pi 4 and
+  earlier models (`CameraInfo.hasH264Encoder`); it is limited to 1920x1080.
+  The Raspberry Pi 5 has no hardware encoder, so recording is not available
+  there yet. Photos and the frame stream do not depend on it.
+* A full resolution photo is not possible while recording.
+* No audio, no EXIF data, no raw (DNG) capture.
+* MP4 recordings are limited to about 13 hours.
+
+## 📋 Tests
+
+`dart test -x hardware` runs everywhere. The tests in `test/hardware` need a
+Raspberry Pi with a camera:
+
+```bash
+dart test -t hardware --concurrency=1
+```
+
+`native/build/picam_cli` exercises the C ABI without Dart
+(`picam_cli info | still | frames | video`).
+
+## License
+
+BSD 3-Clause, see [LICENSE](LICENSE). The H.264 encoder code follows
+`rpicam-apps` (BSD 2-Clause, Raspberry Pi Ltd).

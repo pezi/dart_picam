@@ -1,0 +1,7 @@
+# Tests tagged "hardware" need a Raspberry Pi with a camera and libpicam.so:
+#   dart test -t hardware --concurrency=1
+# Everything else runs anywhere:
+#   dart test -x hardware
+tags:
+  hardware:
+    timeout: 2x

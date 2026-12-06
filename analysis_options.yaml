@@ -1,0 +1,7 @@
+include: package:lints/recommended.yaml
+
+analyzer:
+  exclude:
+    # A Flutter app with its own pubspec and analysis options.
+    - example/flutter_pi_camera/**
+    - native/build/**
