@@ -3,6 +3,9 @@ description: >-
   Raspberry Pi camera for Dart: photos, H.264/MP4 videos, camera information
   and a live RGBA frame stream (e.g. for flutter-pi) through libcamera and
   dart:ffi.
+homepage: https://github.com/pezi/dart_picam
+repository: https://github.com/pezi/dart_picam
+issue_tracker: https://github.com/pezi/dart_picam/issues
 version: 0.1.0
 
 environment:

@@ -4,7 +4,5 @@ pubspec.lock
 .flutter-plugins
 .flutter-plugins-dependencies
 
-# FVM Version Cache
-
 # downloaded by tool/fetch_model.sh
 assets/*.onnx
