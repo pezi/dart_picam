@@ -127,6 +127,7 @@ void main() {
           expect(frame.width, 640);
           expect(frame.height, 480);
           expect(frame.stride, 640 * 4);
+          expect(frame.pointer.address, isNot(0));
           expect(frame.pixels.length, 640 * 480 * 4);
         }
         count++;
@@ -145,6 +146,7 @@ void main() {
         frame.release();
         expect(frame.isReleased, isTrue);
         expect(() => frame.pixels, throwsStateError);
+        expect(() => frame.pointer, throwsStateError);
         if (count == 60 && !done.isCompleted) {
           done.complete();
         }

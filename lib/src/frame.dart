@@ -4,6 +4,7 @@
 
 // A preview frame.
 
+import 'dart:ffi';
 import 'dart:typed_data';
 
 /// One frame of the camera stream as RGBA pixels.
@@ -16,6 +17,7 @@ class CameraFrame {
   /// Used by [PiCamera]; frames are not created by applications.
   CameraFrame.internal({
     required Uint8List pixels,
+    required Pointer<Uint8> pointer,
     required this.width,
     required this.height,
     required this.sequence,
@@ -23,9 +25,11 @@ class CameraFrame {
     required this.dropped,
     required void Function() onRelease,
   })  : _pixels = pixels,
+        _pointer = pointer,
         _onRelease = onRelease;
 
   Uint8List? _pixels;
+  final Pointer<Uint8> _pointer;
   final void Function() _onRelease;
 
   /// Width in pixels.
@@ -61,6 +65,19 @@ class CameraFrame {
       throw StateError('the frame was already released');
     }
     return pixels;
+  }
+
+  /// The address of the first pixel, for native libraries that work on the
+  /// frame without a copy, for example OpenCV:
+  /// `cv.Mat.fromBuffer(height, width, cv.MatType.CV_8UC4, frame.pointer.cast())`.
+  ///
+  /// The memory is [stride] * [height] bytes and becomes invalid with
+  /// [release]; anything created from the pointer must not be used after it.
+  Pointer<Uint8> get pointer {
+    if (_pixels == null) {
+      throw StateError('the frame was already released');
+    }
+    return _pointer;
   }
 
   /// A copy of the pixels that stays valid after [release].

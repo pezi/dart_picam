@@ -2,6 +2,15 @@ include: package:lints/recommended.yaml
 
 analyzer:
   exclude:
-    # A Flutter app with its own pubspec and analysis options.
+    # Flutter apps with their own pubspec and analysis options.
     - example/flutter_pi_camera/**
+    - example/flutter_pi_face_detection/**
+    - example/flutter_pi_slideshow/**
+    - example/flutter_pi_photobooth/**
+    - example/picam_demo_kit/**
+    - example/flutter_pi_camera_controls/**
+    - example/flutter_pi_timelapse/**
+    - example/flutter_pi_stop_motion/**
+    - example/flutter_pi_motion_camera/**
+    - example/flutter_pi_scanner/**
     - native/build/**

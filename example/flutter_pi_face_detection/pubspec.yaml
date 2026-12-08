@@ -1,0 +1,36 @@
+name: flutter_pi_face_detection
+description: Live face detection with dart_picam and OpenCV (dartcv4) on flutter-pi.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  dart_picam:
+    path: ../..
+  # Pinned: libdartcv.so is built on the Raspberry Pi from exactly this
+  # version (tool/build_dartcv.sh), and both sides have to match.
+  dartcv4: 2.3.3
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # downloaded by tool/fetch_model.sh
+    - assets/face_detection_yunet_2023mar.onnx
+
+hooks:
+  user_defines:
+    dartcv4:
+      # The build hook of dartcv4 would compile OpenCV for the target while
+      # the app is built. flutterpi_tool builds on the development machine
+      # for linux-arm64, where that needs a cross toolchain. The library is
+      # built on the Raspberry Pi instead and copied into the bundle by
+      # deploy.sh; see the README.
+      skip_build: true

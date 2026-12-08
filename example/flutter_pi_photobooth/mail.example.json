@@ -1,0 +1,11 @@
+{
+  "host": "smtp.example.com",
+  "port": 587,
+  "ssl": false,
+  "username": "photobooth@example.com",
+  "password": "the password or app password of that account",
+  "from": "photobooth@example.com",
+  "fromName": "Photobooth",
+  "subject": "Your photo from the photobooth",
+  "text": "Hello,\n\nhere is your photo from the photobooth.\n"
+}

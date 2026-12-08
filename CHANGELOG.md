@@ -8,4 +8,12 @@
 * Live RGBA frame stream, e.g. for flutter-pi.
 * Controls: brightness, contrast, saturation, sharpness, exposure, gain,
   white balance, zoom, flip, focus.
+* `CameraFrame.pointer` for native libraries that work on a frame without
+  copying it, e.g. OpenCV.
 * flutter-pi example app with live preview.
+* flutter-pi example app with face detection (OpenCV through dartcv4).
+* flutter-pi example app with a slideshow controlled by hand movements.
+* flutter-pi example app with a photobooth for a touch screen that sends
+  its photos by e-mail.
+* flutter-pi example apps for a touch screen: camera controls, time-lapse,
+  stop motion, motion camera and document scanner.

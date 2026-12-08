@@ -1,0 +1,19 @@
+name: picam_demo_kit
+description: What the flutter-pi example apps of dart_picam share - live picture, look, self test, video export.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  dart_picam:
+    path: ../..
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter

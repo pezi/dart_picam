@@ -13,9 +13,6 @@ DIR="${2:-dart_picam}"
 rsync -a \
   --exclude .dart_tool --exclude .git --exclude native/build --exclude build \
   --exclude pubspec.lock --exclude '.DS_Store' \
-  --exclude 'example/flutter_pi_camera/build' \
-  --exclude 'example/flutter_pi_camera/.dart_tool' \
-  --exclude 'example/flutter_pi_camera/.fvm' \
   ./ "$HOST:$DIR/"
 
 ssh "$HOST" "cd $DIR && sh native/build.sh"

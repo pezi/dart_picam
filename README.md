@@ -184,6 +184,45 @@ Hints for Flutter apps:
 * Copy `libpicam.so` next to the app's asset bundle; see the README of the
   example.
 
+### Face detection with OpenCV
+
+[example/flutter_pi_face_detection](example/flutter_pi_face_detection) adds
+OpenCV through [dartcv4](https://pub.dev/packages/dartcv4): faces in the live
+stream are marked 30 times per second on a Raspberry Pi 4. OpenCV works on
+the camera frame without a copy:
+
+```dart
+final image = cv.Mat.fromBuffer(
+    frame.height, frame.width, cv.MatType.CV_8UC4, frame.pointer.cast());
+```
+
+Its README describes how to build dartcv4 for flutter-pi and what was
+measured.
+
+### Slideshow controlled by hand movements
+
+[example/flutter_pi_slideshow](example/flutter_pi_slideshow) shows photos
+with a shader transition. OpenCV looks for motion in the small camera
+picture; a swipe of the hand changes the photo.
+
+### Photobooth for a touch screen
+
+[example/flutter_pi_photobooth](example/flutter_pi_photobooth) takes a photo
+or a sheet of four after a countdown, with a choice of looks, and sends it
+by e-mail to an address typed on its own on-screen keyboard.
+
+### More apps for a touch screen
+
+| Example | What it does |
+|---|---|
+| [flutter_pi_camera_controls](example/flutter_pi_camera_controls) | exposure, white balance and picture settings as sliders, with live histogram |
+| [flutter_pi_timelapse](example/flutter_pi_timelapse) | a photo every few seconds, played and saved as a film |
+| [flutter_pi_stop_motion](example/flutter_pi_stop_motion) | animation photo by photo, the previous one shining through the live picture |
+| [flutter_pi_motion_camera](example/flutter_pi_motion_camera) | records an H.264 clip when OpenCV sees motion |
+| [flutter_pi_scanner](example/flutter_pi_scanner) | OpenCV finds a page, straightens it and saves it |
+
+They share [picam_demo_kit](example/picam_demo_kit).
+
 ## ⏱️ How it works
 
 * All blocking camera operations (configure, start, capture, stop) run in a

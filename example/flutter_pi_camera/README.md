@@ -48,21 +48,8 @@ On the development machine:
    ssh user@raspberry "cd flutter_pi_camera && ./flutter-pi --release ."
    ```
 
-`deploy.sh` does steps 2 to 4.
-
-### Flutter version
-
-flutterpi_tool only works with the Flutter versions it was released for.
-Version 0.13.0 supports Flutter 3.47.x and cannot be activated with Flutter
-3.50, so this project is pinned to 3.47.9 with [fvm](https://fvm.app)
-(`.fvmrc`). Activate and run the tool with that version first on the `PATH`:
-
-```bash
-fvm install 3.47.9
-export PATH="$HOME/fvm/versions/3.47.9/bin:$HOME/.pub-cache/bin:$PATH"
-flutter pub global activate flutterpi_tool
-flutterpi_tool build --arch=arm64 --cpu=pi4 --release
-```
+`deploy.sh` does steps 2 to 4. For a Raspberry Pi 3 run it with
+`PICAM_CPU=pi3`, which builds with `--cpu=pi3`.
 
 Photos and videos are saved to `~/picam_captures` on the Pi.
 

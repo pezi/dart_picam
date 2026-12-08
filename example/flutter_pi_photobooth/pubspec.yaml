@@ -1,0 +1,34 @@
+name: flutter_pi_photobooth
+description: A touch screen photobooth that sends its photos by e-mail, with dart_picam on flutter-pi.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  dart_picam:
+    path: ../..
+  # Pinned: libdartcv.so is built on the Raspberry Pi from exactly this
+  # version, and both sides have to match. See ../flutter_pi_face_detection.
+  dartcv4: 2.3.3
+  # SMTP client
+  mailer: ^7.3.1
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+
+hooks:
+  user_defines:
+    dartcv4:
+      # libdartcv.so is built on the Raspberry Pi and copied into the bundle
+      # by deploy.sh; see the README of ../flutter_pi_face_detection.
+      skip_build: true

@@ -881,6 +881,7 @@ class PiCamera {
     late final CameraFrame frame;
     frame = CameraFrame.internal(
       pixels: ref.data.asTypedList(ref.size),
+      pointer: ref.data,
       width: ref.width,
       height: ref.height,
       sequence: ref.sequence,
