@@ -63,6 +63,7 @@ cd flutter_pi_motion_camera
 | `PICAM_DEMO_MAX_LENGTH` | longest clip in seconds | 60 |
 | `PICAM_DEMO_MAX_CLIPS` | clips kept | 200 |
 | `PICAM_DEMO_ROTATE` | `180` for a camera mounted upside down | off |
+| `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_DIR` | where the clips are saved | `~/motion_clips` |
 
 ## Good to know

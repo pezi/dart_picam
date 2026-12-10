@@ -139,7 +139,8 @@ bool H264Encoder::start(const H264Params &p, OutputCallback output, std::string 
 	fmt.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_YUV420;
 	fmt.fmt.pix_mp.plane_fmt[0].bytesperline = p.stride;
 	fmt.fmt.pix_mp.field = V4L2_FIELD_ANY;
-	fmt.fmt.pix_mp.colorspace = p.rec709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M;
+	fmt.fmt.pix_mp.colorspace = p.full_range ? V4L2_COLORSPACE_JPEG
+						  : p.rec709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M;
 	fmt.fmt.pix_mp.num_planes = 1;
 	if (xioctl(fd_, VIDIOC_S_FMT, &fmt) < 0)
 		return fail("cannot set input format");

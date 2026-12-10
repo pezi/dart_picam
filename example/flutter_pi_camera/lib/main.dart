@@ -76,7 +76,10 @@ class _CameraPageState extends State<CameraPage> {
     try {
       // After a hot restart the native library may still hold the camera.
       Picam.reset();
-      final camera = await PiCamera.openAsync();
+      final camera = await PiCamera.openAsync(
+        // 0 is the first camera; a USB webcam comes after the Pi camera
+        int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
+      );
       _outputDirectory.createSync(recursive: true);
       if (!mounted) {
         await camera.dispose();
@@ -279,11 +282,19 @@ class _CameraPageState extends State<CameraPage> {
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
-          for (final mode in info.modes ?? const <SensorMode>[])
+          if (info.isUsb)
             Text(
-              '${mode.size}  ${mode.maxFps?.toStringAsFixed(0) ?? '?'} fps',
+              // a webcam lists every size once per format
+              '${{for (final m in info.modes ?? const <SensorMode>[]) m.format}.join(' and ')}, '
+              '${{for (final m in info.modes ?? const <SensorMode>[]) m.size}.length} sizes',
               style: theme.textTheme.bodySmall,
-            ),
+            )
+          else
+            for (final mode in info.modes ?? const <SensorMode>[])
+              Text(
+                '${mode.size}  ${mode.maxFps?.toStringAsFixed(0) ?? '?'} fps',
+                style: theme.textTheme.bodySmall,
+              ),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: _busy || _recording ? null : _takePhoto,

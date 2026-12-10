@@ -58,7 +58,9 @@ class SensorMode {
     final area = crop == null
         ? ''
         : ', crop (${crop!.left}, ${crop!.top})/${crop!.width}x${crop!.height}';
-    return '$size $bitDepth-bit $format$fps$area';
+    // a webcam has image formats without a bit depth
+    final depth = bitDepth > 0 ? ' $bitDepth-bit' : '';
+    return '$size$depth $format$fps$area';
   }
 }
 
@@ -153,8 +155,15 @@ class CameraInfo {
   int get rotation => (properties['Rotation'] as int?) ?? 0;
 
   /// Name of the libcamera pipeline handler, e.g. `rpi/vc4` (Pi 4 and
-  /// earlier) or `rpi/pisp` (Pi 5).
+  /// earlier), `rpi/pisp` (Pi 5) or `uvcvideo` (USB webcam).
   String? get pipelineHandler => properties['PipelineHandler'] as String?;
+
+  /// Whether this is a USB webcam (UVC) rather than a camera on the CSI
+  /// connector.
+  ///
+  /// A webcam delivers only the image sizes listed in [modes], chooses its
+  /// frame rate itself and has few controls; see the README.
+  bool get isUsb => pipelineHandler == 'uvcvideo';
 
   /// Size of one pixel in nanometres.
   Resolution? get unitCellSize => _resolution(properties['UnitCellSize']);

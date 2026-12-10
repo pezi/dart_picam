@@ -34,6 +34,9 @@ struct Args {
 	double duration = 3.0;
 	double fps = 0;
 	std::string dump;
+	int camera = 0;
+	bool hflip = false;
+	bool vflip = false;
 };
 
 bool parse_size(const char *text, uint32_t *w, uint32_t *h)
@@ -45,9 +48,11 @@ int usage()
 {
 	fprintf(stderr, "usage: picam_cli info\n"
 			"       picam_cli still  <file.jpg> [--size WxH] [--quality N]\n"
-			"       picam_cli frames [--size WxH] [--count N] [--dump file.ppm]\n"
+			"       picam_cli frames [--size WxH] [--preview WxH] [--count N]\n"
+			"                        [--dump file.ppm]\n"
 			"       picam_cli video  <file.h264|file.mp4> [--size WxH] [--duration S]\n"
-			"                        [--fps N] [--preview WxH]\n");
+			"                        [--fps N] [--preview WxH]\n"
+			"options for all but info: --camera N (default 0), --hflip, --vflip\n");
 	return 2;
 }
 
@@ -87,7 +92,7 @@ int cmd_info()
 int cmd_still(const Args &a)
 {
 	picam_t *h = nullptr;
-	if (check(nullptr, picam_open(0, &h), "picam_open"))
+	if (check(nullptr, picam_open(a.camera, &h), "picam_open"))
 		return 1;
 	picam_still_opts_t opts = {};
 	opts.struct_size = sizeof(opts);
@@ -109,7 +114,7 @@ int cmd_still(const Args &a)
 int cmd_frames(const Args &a)
 {
 	picam_t *h = nullptr;
-	if (check(nullptr, picam_open(0, &h), "picam_open"))
+	if (check(nullptr, picam_open(a.camera, &h), "picam_open"))
 		return 1;
 	picam_config_t cfg;
 	picam_config_default(&cfg, PICAM_USE_PREVIEW);
@@ -117,13 +122,18 @@ int cmd_frames(const Args &a)
 		cfg.main_width = a.width;
 		cfg.main_height = a.height;
 	}
+	cfg.preview_width = a.preview_width;
+	cfg.preview_height = a.preview_height;
 	if (a.fps > 0)
 		cfg.fps = static_cast<float>(a.fps);
+	cfg.hflip = a.hflip;
+	cfg.vflip = a.vflip;
 	if (check(h, picam_configure(h, &cfg), "picam_configure") || check(h, picam_start(h), "picam_start")) {
 		picam_close(h);
 		return 1;
 	}
-	printf("preview %ux%u, colour space %u\n", cfg.preview_width, cfg.preview_height, cfg.out_colour_space);
+	printf("main %ux%u, preview %ux%u, colour space %u\n", cfg.main_width, cfg.main_height, cfg.preview_width,
+	       cfg.preview_height, cfg.out_colour_space);
 
 	int got = 0;
 	uint32_t dropped = 0;
@@ -167,7 +177,7 @@ int cmd_frames(const Args &a)
 int cmd_video(const Args &a)
 {
 	picam_t *h = nullptr;
-	if (check(nullptr, picam_open(0, &h), "picam_open"))
+	if (check(nullptr, picam_open(a.camera, &h), "picam_open"))
 		return 1;
 	picam_config_t cfg;
 	picam_config_default(&cfg, PICAM_USE_VIDEO);
@@ -179,6 +189,8 @@ int cmd_video(const Args &a)
 	cfg.preview_height = a.preview_height;
 	if (a.fps > 0)
 		cfg.fps = static_cast<float>(a.fps);
+	cfg.hflip = a.hflip;
+	cfg.vflip = a.vflip;
 	if (check(h, picam_configure(h, &cfg), "picam_configure") || check(h, picam_start(h), "picam_start")) {
 		picam_close(h);
 		return 1;
@@ -246,6 +258,12 @@ int main(int argc, char **argv)
 			a.fps = atof(argv[++i]);
 		} else if (arg == "--dump" && has_value) {
 			a.dump = argv[++i];
+		} else if (arg == "--camera" && has_value) {
+			a.camera = atoi(argv[++i]);
+		} else if (arg == "--hflip") {
+			a.hflip = true;
+		} else if (arg == "--vflip") {
+			a.vflip = true;
 		} else if (arg.rfind("--", 0) == 0) {
 			return usage();
 		} else {

@@ -61,6 +61,42 @@ bool ends_with(const std::string &s, const char *suffix)
 	return true;
 }
 
+bool has_format(const std::vector<PixelFormat> &list, const PixelFormat &format)
+{
+	return std::find(list.begin(), list.end(), format) != list.end();
+}
+
+/*
+ * The size a camera with fixed sizes should use for `want`: not larger, and
+ * with as much of the wanted aspect ratio as possible. Without such a size,
+ * the smallest one.
+ */
+Size best_size(const std::vector<Size> &sizes, const Size &want)
+{
+	Size best;
+	uint64_t best_usable = 0;
+	for (const Size &s : sizes) {
+		if (s.width > want.width || s.height > want.height)
+			continue;
+		/* the part of `s` with the aspect ratio of `want` */
+		uint64_t usable = static_cast<uint64_t>(s.width) * want.height > static_cast<uint64_t>(s.height) * want.width
+					  ? static_cast<uint64_t>(s.height) * want.width / want.height * s.height
+					  : static_cast<uint64_t>(s.width) * want.height / want.width * s.width;
+		uint64_t area = static_cast<uint64_t>(s.width) * s.height;
+		uint64_t best_area = static_cast<uint64_t>(best.width) * best.height;
+		if (usable > best_usable || (usable == best_usable && area < best_area)) {
+			best = s;
+			best_usable = usable;
+		}
+	}
+	if (!best.isNull())
+		return best;
+	for (const Size &s : sizes)
+		if (best.isNull() || static_cast<uint64_t>(s.width) * s.height < static_cast<uint64_t>(best.width) * best.height)
+			best = s;
+	return best;
+}
+
 } /* namespace */
 
 /* ---- CompletedRequest ---------------------------------------------------- */
@@ -236,6 +272,13 @@ Session::Session(std::shared_ptr<Camera> camera, int index, std::vector<SensorMo
 			crop_origin_y_ = (*areas)[0].y;
 		}
 	}
+	/* a camera that cannot deliver YUV420, such as a USB webcam? */
+	std::unique_ptr<CameraConfiguration> probe = camera_->generateConfiguration({ StreamRole::Viewfinder });
+	if (probe && !probe->empty()) {
+		const std::vector<PixelFormat> formats = probe->at(0).formats().pixelformats();
+		software_ = !formats.empty() && !has_format(formats, formats::YUV420) &&
+			    (has_format(formats, formats::YUYV) || has_format(formats, formats::MJPEG));
+	}
 	camera_->requestCompleted.connect(this, &Session::onRequestCompleted);
 }
 
@@ -318,11 +361,30 @@ int Session::configureLocked(picam_config_t *c)
 			if (!probe || probe->empty())
 				return fail(PICAM_ERR_CONFIG, "the camera offers no configuration for this use case");
 			main_size = probe->at(0).size;
+			if (software_ && role == StreamRole::StillCapture) {
+				/* the largest image of any format */
+				const StreamFormats &formats = probe->at(0).formats();
+				for (const PixelFormat &format : formats.pixelformats())
+					for (const Size &size : formats.sizes(format))
+						if (static_cast<uint64_t>(size.width) * size.height >
+						    static_cast<uint64_t>(main_size.width) * main_size.height)
+							main_size = size;
+			}
 		}
 	}
 	bool want_preview = (preview_size.width && preview_size.height) || c->use_case == PICAM_USE_PREVIEW;
 	if (want_preview && (preview_size.width == 0 || preview_size.height == 0))
 		preview_size = main_size;
+	unsigned int buffers = c->buffer_count;
+	if (!buffers)
+		buffers = c->use_case == PICAM_USE_STILL ? 2 : c->use_case == PICAM_USE_VIDEO ? 6 : 4;
+	if (software_) {
+		int ret = configureSoftware(c, role, main_size, preview_size, want_preview, buffers);
+		if (ret != PICAM_OK)
+			return ret;
+		return finishConfigure(c);
+	}
+
 	bool second = want_preview && preview_size != main_size;
 	if (second && (preview_size.width > main_size.width || preview_size.height > main_size.height))
 		return fail(PICAM_ERR_CONFIG, "the preview stream must not be larger than the main stream");
@@ -339,10 +401,6 @@ int Session::configureLocked(picam_config_t *c)
 	if (c->use_case == PICAM_USE_VIDEO)
 		cs = (main_size.width >= 1280 || main_size.height >= 720) ? ColorSpace::Rec709
 									   : ColorSpace::Smpte170m;
-
-	unsigned int buffers = c->buffer_count;
-	if (!buffers)
-		buffers = c->use_case == PICAM_USE_STILL ? 2 : c->use_case == PICAM_USE_VIDEO ? 6 : 4;
 
 	for (StreamConfiguration &sc : *cfg) {
 		sc.pixelFormat = formats::YUV420;
@@ -404,7 +462,15 @@ int Session::configureLocked(picam_config_t *c)
 		preview_ = main_;
 	}
 	preview_enabled_ = want_preview;
+	colour_space_ = colour_space_code(mc.colorSpace);
+	c->out_main_stride = mc.stride;
+	c->out_main_frame_size = mc.frameSize;
+	return finishConfigure(c);
+}
 
+/* Buffers, requests and the values reported back, for every kind of camera. */
+int Session::finishConfigure(picam_config_t *c)
+{
 	allocator_ = std::make_unique<FrameBufferAllocator>(camera_);
 	size_t request_count = SIZE_MAX;
 	for (const StreamConfiguration &sc : *config_) {
@@ -429,18 +495,106 @@ int Session::configureLocked(picam_config_t *c)
 	}
 
 	pool_.reset(preview_enabled_ ? preview_.width : 0, preview_enabled_ ? preview_.height : 0);
-	colour_space_ = colour_space_code(mc.colorSpace);
 	fps_ = c->fps > 0 ? c->fps : (c->use_case == PICAM_USE_STILL ? 0.0 : 30.0);
 
 	c->main_width = main_.width;
 	c->main_height = main_.height;
 	c->preview_width = preview_enabled_ ? preview_.width : 0;
 	c->preview_height = preview_enabled_ ? preview_.height : 0;
-	c->out_main_stride = mc.stride;
-	c->out_main_frame_size = mc.frameSize;
 	c->out_colour_space = colour_space_;
 	current_ = *c;
 	configured_ = true;
+	return PICAM_OK;
+}
+
+/*
+ * A camera without YUV420: one stream in YUYV or Motion JPEG at one of the
+ * sizes the camera offers. Webcams send YUYV at full speed only for small
+ * images, so larger ones are taken as Motion JPEG.
+ */
+int Session::configureSoftware(picam_config_t *c, StreamRole role, Size main_size, Size preview_size,
+			       bool want_preview, unsigned int buffers)
+{
+	std::unique_ptr<CameraConfiguration> cfg = camera_->generateConfiguration({ role });
+	if (!cfg || cfg->empty())
+		return fail(PICAM_ERR_CONFIG, "the camera offers no configuration for this use case");
+	StreamConfiguration &sc = cfg->at(0);
+	const StreamFormats &formats = sc.formats();
+	const std::vector<PixelFormat> list = formats.pixelformats();
+	const bool yuyv = has_format(list, formats::YUYV);
+	const bool mjpeg = has_format(list, formats::MJPEG);
+	if (!yuyv && !mjpeg)
+		return fail(PICAM_ERR_CONFIG, "the camera delivers neither YUV420, YUYV nor Motion JPEG");
+	const bool large = static_cast<uint64_t>(main_size.width) * main_size.height > 640 * 480;
+	PixelFormat format = mjpeg && (large || !yuyv) ? formats::MJPEG : formats::YUYV;
+	Size size = best_size(formats.sizes(format), main_size);
+	if (role == StreamRole::StillCapture && yuyv && mjpeg) {
+		/* for a photo the larger image counts, not the frame rate */
+		const PixelFormat other = format == formats::MJPEG ? formats::YUYV : formats::MJPEG;
+		const Size other_size = best_size(formats.sizes(other), main_size);
+		if (static_cast<uint64_t>(other_size.width) * other_size.height >
+		    static_cast<uint64_t>(size.width) * size.height) {
+			format = other;
+			size = other_size;
+		}
+	}
+	if (size.isNull())
+		return fail(PICAM_ERR_CONFIG, "the camera offers no image size");
+
+	sc.pixelFormat = format;
+	sc.size = size;
+	sc.bufferCount = buffers;
+	if (cfg->validate() == CameraConfiguration::Invalid)
+		return fail(PICAM_ERR_CONFIG, "libcamera rejected the configuration");
+	if (sc.pixelFormat != format || sc.size != size)
+		return fail(PICAM_ERR_CONFIG, "the camera cannot deliver " + size.toString() + " " + format.toString());
+	int ret = camera_->configure(cfg.get());
+	if (ret < 0)
+		return fail(PICAM_ERR_CONFIG, std::string("configuring the camera failed: ") + strerror(-ret));
+	config_ = std::move(cfg);
+	{
+		std::lock_guard<std::mutex> ctl(control_mutex_);
+		default_crop_ = Rectangle();
+	}
+
+	const StreamConfiguration &mc = config_->at(0);
+	source_format_ = format;
+	source_stride_ = mc.stride;
+	source_full_range_ = format == formats::MJPEG ||
+			     (mc.colorSpace && mc.colorSpace->range == ColorSpace::Range::Full);
+	soft_hflip_ = c->hflip != 0;
+	soft_vflip_ = c->vflip != 0;
+
+	main_ = { mc.stream(), size.width, size.height, i420_stride(size.width) };
+	/* the camera may have chosen a smaller image than asked for */
+	if (want_preview && (preview_size.width == 0 || preview_size.height == 0 ||
+			     preview_size.width > size.width || preview_size.height > size.height))
+		preview_size = size;
+	preview_ = { nullptr, preview_size.width, preview_size.height, i420_stride(preview_size.width) };
+	preview_enabled_ = want_preview;
+
+	/* frames in flight: the preview, a still, and what the encoder holds */
+	if (!soft_pool_.reset(size.width, size.height, c->use_case == PICAM_USE_VIDEO ? 10 : 3)) {
+		releaseBuffers();
+		return fail(PICAM_ERR_NOMEM, "cannot allocate the converted frames");
+	}
+	scaled_ = I420Buffer();
+	scaled_storage_.clear();
+	if (want_preview && preview_size != size) {
+		scaled_.width = preview_size.width;
+		scaled_.height = preview_size.height;
+		scaled_.stride = i420_stride(preview_size.width);
+		scaled_.size = static_cast<size_t>(scaled_.stride) * scaled_.height +
+			       2 * static_cast<size_t>(scaled_.stride / 2) * ((scaled_.height + 1) / 2);
+		scaled_storage_.resize(scaled_.size);
+		scaled_.data = scaled_storage_.data();
+	}
+
+	/* the converted frames are always full range BT.601 */
+	colour_space_ = PICAM_COLOUR_SYCC;
+	c->out_main_stride = main_.stride;
+	c->out_main_frame_size = static_cast<uint32_t>(static_cast<size_t>(main_.stride) * main_.height +
+						       2 * static_cast<size_t>(main_.stride / 2) * ((main_.height + 1) / 2));
 	return PICAM_OK;
 }
 
@@ -488,6 +642,7 @@ void Session::releaseBuffers()
 			munmap(mem, length);
 	mapped_.clear();
 	allocator_.reset();
+	soft_pool_.clear();
 	main_ = {};
 	preview_ = {};
 	preview_enabled_ = false;
@@ -522,7 +677,8 @@ int Session::startLocked()
 		}
 		pending_.clear();
 	}
-	if (fps_ > 0 && !initial.contains(controls::FrameDurationLimits.id())) {
+	if (fps_ > 0 && supported_controls_.count(controls::FrameDurationLimits.id()) &&
+	    !initial.contains(controls::FrameDurationLimits.id())) {
 		int64_t duration = static_cast<int64_t>(1e6 / fps_);
 		std::array<int64_t, 2> limits{ duration, duration };
 		initial.set(controls::FrameDurationLimits, std::span<const int64_t, 2>(limits));
@@ -543,6 +699,8 @@ int Session::startLocked()
 		have_metadata_ = false;
 	}
 	frame_event_pending_ = false;
+	last_frame_ns_ = 0;
+	measured_fps_ = 0;
 	process_thread_ = std::thread(&Session::processThread, this);
 
 	auto abort_start = [&](int code, const std::string &message) {
@@ -671,6 +829,24 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr)
 
 	updateMetadata(request);
 
+	std::shared_ptr<I420Buffer> soft;
+	if (software_) {
+		bool needed = preview_enabled_;
+		if (!needed) {
+			std::lock_guard<std::mutex> lock(still_mutex_);
+			needed = still_wanted_;
+		}
+		if (!needed) {
+			std::lock_guard<std::mutex> lock(record_mutex_);
+			needed = recording_;
+		}
+		if (!needed)
+			return;
+		soft = decodeFrame(buffer);
+		if (!soft)
+			return; /* a damaged frame, or all converted frames are in use */
+	}
+
 	{
 		std::lock_guard<std::mutex> lock(still_mutex_);
 		if (still_wanted_) {
@@ -685,6 +861,7 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr)
 				       std::chrono::steady_clock::now() >= still_deadline_;
 			if (still_frames_seen_ >= 2 && settled) {
 				still_result_ = cr;
+				still_soft_ = soft;
 				still_wanted_ = false;
 				still_cond_.notify_all();
 			}
@@ -702,14 +879,42 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr)
 				if (record_base_ns_ < 0)
 					record_base_ns_ = ts;
 				int64_t ts_us = (ts - record_base_ns_) / 1000;
-				if (!encoder_->encode(it->second.fd, it->second.total, ts_us, cr))
+				bool queued = soft ? encoder_->encode(soft->fd, soft->size, ts_us, soft)
+						   : encoder_->encode(it->second.fd, it->second.total, ts_us, cr);
+				if (!queued)
 					record_dropped_++;
 			}
 		}
 	}
 
 	if (preview_enabled_)
-		convertPreview(request);
+		convertPreview(request, soft);
+}
+
+/* The frame of a camera without YUV420 as YUV420, flipped as configured. */
+std::shared_ptr<I420Buffer> Session::decodeFrame(FrameBuffer *buffer)
+{
+	auto it = mapped_.find(buffer);
+	if (it == mapped_.end() || it->second.planes.empty())
+		return nullptr;
+	std::shared_ptr<I420Buffer> out = soft_pool_.acquire();
+	if (!out)
+		return nullptr;
+	const uint8_t *data = it->second.planes[0];
+	bool ok = true;
+	out->beginWrite();
+	if (source_format_ == formats::MJPEG) {
+		const auto planes = buffer->metadata().planes();
+		size_t used = planes.empty() ? 0 : planes[0].bytesused;
+		std::string error;
+		ok = used > 0 && mjpeg_to_i420(data, used, *out, error);
+	} else {
+		yuyv_to_i420(data, source_stride_, *out, source_full_range_);
+	}
+	if (ok && (soft_hflip_ || soft_vflip_))
+		flip_i420(*out, soft_hflip_, soft_vflip_);
+	out->endWrite();
+	return ok ? out : nullptr;
 }
 
 void Session::updateMetadata(Request *request)
@@ -737,8 +942,21 @@ void Session::updateMetadata(Request *request)
 		m.colour_temperature = *v;
 	if (auto v = md.get(controls::AeState))
 		m.ae_state = *v;
-	if (FrameBuffer *buffer = request->findBuffer(main_.stream))
+	if (FrameBuffer *buffer = request->findBuffer(main_.stream)) {
 		m.sequence = buffer->metadata().sequence;
+		/* cameras without an ISP report little: take the time of the buffer */
+		if (!m.sensor_timestamp_ns)
+			m.sensor_timestamp_ns = static_cast<int64_t>(buffer->metadata().timestamp);
+	}
+	if (last_frame_ns_ > 0 && m.sensor_timestamp_ns > last_frame_ns_) {
+		int64_t interval_us = (m.sensor_timestamp_ns - last_frame_ns_) / 1000;
+		if (!m.frame_duration_us)
+			m.frame_duration_us = interval_us;
+		double fps = 1e6 / interval_us;
+		double before = measured_fps_;
+		measured_fps_ = before > 0 ? before * 0.9 + fps * 0.1 : fps;
+	}
+	last_frame_ns_ = m.sensor_timestamp_ns;
 
 	std::lock_guard<std::mutex> lock(metadata_mutex_);
 	metadata_ = m;
@@ -767,11 +985,21 @@ bool Session::planesOf(Request *request, const StreamInfo &info, const uint8_t *
 	return true;
 }
 
-void Session::convertPreview(Request *request)
+void Session::convertPreview(Request *request, const std::shared_ptr<I420Buffer> &soft)
 {
 	const uint8_t *y, *u, *v;
-	if (!planesOf(request, preview_, &y, &u, &v))
+	if (soft) {
+		const I420Buffer *src = soft.get();
+		if (scaled_.data) {
+			scale_i420(*soft, scaled_);
+			src = &scaled_;
+		}
+		y = src->y();
+		u = src->u();
+		v = src->v();
+	} else if (!planesOf(request, preview_, &y, &u, &v)) {
 		return;
+	}
 	uint8_t *dst = pool_.beginWrite();
 	if (!dst)
 		return;
@@ -1084,10 +1312,11 @@ int Session::getMetadata(picam_metadata_t *out)
 
 /* ---- Session: stills ------------------------------------------------------ */
 
-std::shared_ptr<CompletedRequest> Session::waitStill(int timeout_ms)
+std::shared_ptr<CompletedRequest> Session::waitStill(int timeout_ms, std::shared_ptr<I420Buffer> *soft)
 {
 	std::unique_lock<std::mutex> lock(still_mutex_);
 	still_result_.reset();
+	still_soft_.reset();
 	still_frames_seen_ = 0;
 	still_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 	still_wanted_ = true;
@@ -1095,6 +1324,7 @@ std::shared_ptr<CompletedRequest> Session::waitStill(int timeout_ms)
 	still_cond_.wait_for(lock, std::chrono::milliseconds(timeout_ms) + std::chrono::seconds(5),
 			     [&] { return still_result_ != nullptr; });
 	still_wanted_ = false;
+	*soft = std::move(still_soft_);
 	return std::move(still_result_);
 }
 
@@ -1141,11 +1371,17 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 	}
 
 	if (result == PICAM_OK) {
-		std::shared_ptr<CompletedRequest> cr = waitStill(settle_ms);
-		const uint8_t *y, *u, *v;
+		std::shared_ptr<I420Buffer> soft;
+		std::shared_ptr<CompletedRequest> cr = waitStill(settle_ms, &soft);
+		const uint8_t *y = nullptr, *u = nullptr, *v = nullptr;
+		if (soft) {
+			y = soft->y();
+			u = soft->u();
+			v = soft->v();
+		}
 		if (!cr) {
 			result = fail(PICAM_ERR_TIMEOUT, "the camera delivered no frame");
-		} else if (!planesOf(cr->request(), main_, &y, &u, &v)) {
+		} else if (!soft && !planesOf(cr->request(), main_, &y, &u, &v)) {
 			result = fail(PICAM_ERR_LIBCAMERA, "the frame buffer is not mapped");
 		} else {
 			std::string error;
@@ -1198,6 +1434,9 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	if (H264Encoder::findDevice().empty())
 		return fail(PICAM_ERR_UNSUPPORTED,
 			    "no H.264 hardware encoder (bcm2835-codec-encode) on this system");
+	if (software_ && !soft_pool_.dmabuf())
+		return fail(PICAM_ERR_UNSUPPORTED,
+			    "recording from this camera needs a DMA heap (/dev/dma_heap, group video)");
 
 	std::string file(path);
 	int container = opts ? opts->container : PICAM_CONTAINER_AUTO;
@@ -1213,6 +1452,9 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 		if (it != control_values_.end() && it->second[0] > 0)
 			fps = it->second[0];
 	}
+	/* a webcam chooses its frame rate itself */
+	if (software_ && measured_fps_ > 0)
+		fps = std::round(measured_fps_ * 10) / 10;
 
 	std::unique_ptr<VideoSink> sink;
 	if (container == PICAM_CONTAINER_MP4) {
@@ -1242,6 +1484,7 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	params.profile = opts ? opts->profile : 0;
 	params.inline_headers = opts && opts->inline_headers;
 	params.rec709 = colour_space_ == PICAM_COLOUR_REC709;
+	params.full_range = software_;
 
 	sink_ = std::move(sink);
 	record_dropped_ = 0;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(picam VERSION 0.1.0 LANGUAGES CXX)
+project(picam VERSION 0.2.0 LANGUAGES CXX)
 
 # libcamera's public headers need C++20 (std::span).
 set(CMAKE_CXX_STANDARD 20)
@@ -23,6 +23,7 @@ add_library(picam SHARED
   src/manager.cpp
   src/session.cpp
   src/yuv_convert.cpp
+  src/soft_frame.cpp
   src/jpeg_encoder.cpp
   src/h264_encoder.cpp
   src/video_sink.cpp

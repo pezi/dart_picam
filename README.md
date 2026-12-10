@@ -1,7 +1,12 @@
 # dart_picam
 
+[![pub package](https://img.shields.io/pub/v/dart_picam.svg)](https://pub.dev/packages/dart_picam)
+[![Pub Points](https://img.shields.io/pub/points/dart_picam)](https://pub.dev/packages/dart_picam/score)
+[![BSD License](https://img.shields.io/github/license/pezi/dart_picam)](https://opensource.org/license/bsd-3-clause)
+
 Raspberry Pi camera for Dart: photos, videos, camera information and a live
-frame stream, without a desktop and without Python.
+frame stream, without a desktop and without Python. For the cameras on the
+CSI connector and for USB webcams.
 
 ## 📖 Introduction
 
@@ -19,6 +24,7 @@ with `dart:ffi`.
   example in a [flutter-pi](https://github.com/ardera/flutter-pi) app
 * **Controls**: brightness, contrast, saturation, sharpness, exposure time,
   gain, white balance, zoom, flip, focus
+* **USB webcams** through the same API, see [USB webcams](#usb-webcams)
 * No preview window: the package is made for systems without a desktop
 
 ```dart
@@ -103,6 +109,18 @@ ov5647 2592x1944
   2592x1944 10-bit SGBRG10_CSI2P @ 15.63 fps, crop (0, 0)/2592x1944
 ```
 
+A USB webcam is listed after the Pi camera. Its modes are the image sizes it
+offers, once per format and without a frame rate:
+
+```
+Microsoft LifeCam HD-3000: Mi 1280x800
+  640x480 MJPEG
+  1280x720 MJPEG
+  ...
+  640x480 YUYV
+  1280x800 YUYV
+```
+
 ### Photos
 
 ```dart
@@ -164,6 +182,40 @@ behind. **Every frame has to be released.**
 
 More in the [example](example) directory: `camera_info.dart`,
 `take_photo.dart`, `record_video.dart`, `frame_stream.dart`, `timelapse.dart`.
+
+### USB webcams
+
+A USB webcam (UVC) appears in `Picam.cameras` after the Pi camera, with
+`CameraInfo.isUsb` set, and is opened and used the same way:
+
+```dart
+final webcam = Picam.cameras.firstWhere((c) => c.isUsb);
+final camera = PiCamera.open(webcam.index);
+await camera.takePhoto('webcam.jpg');
+```
+
+Photos, the frame stream, flip and MP4/H.264 recording work. A webcam sends
+YUYV or Motion JPEG instead of the YUV420 of the Pi cameras; `libpicam`
+converts the frames in software. What is different:
+
+* **Sizes.** Only the sizes in `CameraInfo.modes` exist. Another size gives
+  the largest one that fits into it, preferably with the same aspect ratio;
+  `activeConfig` and the frames tell the size in use. A smaller preview
+  beside a recording is scaled in software.
+* **Frame rate.** The camera chooses it; `frameRate` and the `fps` arguments
+  have no effect or are rejected as unsupported. Images above 640x480 are
+  taken as Motion JPEG, because webcams send YUYV of that size only slowly.
+  Many webcams lower the rate in dim light; `v4l2-ctl -d /dev/videoN -c
+  exposure_dynamic_framerate=0` turns that off.
+* **Controls.** Usually brightness, contrast, saturation and exposure
+  time; see `CameraInfo.controls`. The others throw `unsupported`.
+* **No sensor modes, zoom, crop or exposure report.** `metadata` holds
+  little more than the time of the frame.
+
+The example apps open the webcam with `PICAM_DEMO_CAMERA=1`.
+
+Tested with a Microsoft LifeCam HD-3000 on a Raspberry Pi 4 (30 fps live
+picture and recording at 1280x720) and a Logitech C270 on a Raspberry Pi 3.
 
 ## 🍓 flutter-pi
 
@@ -233,6 +285,9 @@ They share [picam_demo_kit](example/picam_demo_kit).
 * Videos use two streams: the main stream goes straight to the hardware
   encoder as a DMABUF (no copy), a second small stream is converted to RGBA
   with NEON for `frames()`.
+* A USB webcam has one stream in YUYV or Motion JPEG. Every frame is
+  converted to YUV420 in software (libjpeg-turbo and NEON) and then takes
+  the same way; for the encoder it is written into a DMA heap buffer.
 * `frames()` is driven by a `NativeCallable.listener`; the pixel data stays
   in native memory and is not copied on its way to Dart.
 
@@ -243,6 +298,8 @@ They share [picam_demo_kit](example/picam_demo_kit).
   The Raspberry Pi 5 has no hardware encoder, so recording is not available
   there yet. Photos and the frame stream do not depend on it.
 * A full resolution photo is not possible while recording.
+* USB webcams: see [USB webcams](#usb-webcams). A webcam needs a stable
+  5 V supply; on an under-powered Pi it drops off the USB bus.
 * No audio, no EXIF data, no raw (DNG) capture.
 * MP4 recordings are limited to about 13 hours.
 
@@ -255,8 +312,12 @@ Raspberry Pi with a camera:
 dart test -t hardware --concurrency=1
 ```
 
+`test/hardware/webcam_test.dart` runs against the first USB webcam and is
+skipped without one.
+
 `native/build/picam_cli` exercises the C ABI without Dart
-(`picam_cli info | still | frames | video`).
+(`picam_cli info | still | frames | video`, `--camera N` for another camera
+than the first).
 
 ## License
 

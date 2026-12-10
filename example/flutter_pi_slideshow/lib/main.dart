@@ -104,7 +104,10 @@ class _SlideshowPageState extends State<SlideshowPage> {
     try {
       // After a hot restart the native library may still hold the camera.
       Picam.reset();
-      final camera = await PiCamera.openAsync();
+      final camera = await PiCamera.openAsync(
+        // 0 is the first camera; a USB webcam comes after the Pi camera
+        int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
+      );
       final mirror = Platform.environment['PICAM_DEMO_MIRROR'] != '0';
       final rotate = Platform.environment['PICAM_DEMO_ROTATE'] == '180';
       // a mirrored picture moves the way the person in front of it does

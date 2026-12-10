@@ -33,6 +33,7 @@ struct H264Params {
 	int profile = 0;      /* 0 high, 1 main, 2 baseline   */
 	bool inline_headers = false;
 	bool rec709 = false;  /* else SMPTE 170M              */
+	bool full_range = false; /* sYCC, overrides rec709    */
 };
 
 class H264Encoder

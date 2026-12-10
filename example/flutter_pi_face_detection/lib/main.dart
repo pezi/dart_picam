@@ -97,7 +97,10 @@ class _FaceDetectionPageState extends State<FaceDetectionPage> {
         scoreThreshold: _threshold,
       );
       final version = FaceDetector.openCvVersion;
-      final camera = await PiCamera.openAsync();
+      final camera = await PiCamera.openAsync(
+        // 0 is the first camera; a USB webcam comes after the Pi camera
+        int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
+      );
       if (!mounted) {
         await camera.dispose();
         await detector.dispose();

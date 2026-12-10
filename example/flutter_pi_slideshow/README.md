@@ -59,6 +59,7 @@ Environment variables for `./flutter-pi`:
 |---|---|---|
 | `PICAM_DEMO_MIRROR` | `1` | `0`: do not mirror the camera picture |
 | `PICAM_DEMO_ROTATE` | `0` | `180`: the camera is mounted upside down |
+| `PICAM_DEMO_CAMERA` | `0` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera |
 | `PICAM_DEMO_INTERVAL` | `8` | seconds between photos, `0` switches the automatic advance off |
 | `PICAM_DEMO_DISTANCE` | `0.3` | how far a swipe has to go, as a share of the picture |
 | `PICAM_DEMO_MIN_AREA` | `0.015` | share of the picture that has to move to be noticed |

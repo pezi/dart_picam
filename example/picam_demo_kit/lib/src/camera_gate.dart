@@ -37,7 +37,8 @@ class _DemoAppState extends State<DemoApp> {
     try {
       // After a hot restart the native library may still hold the camera.
       Picam.reset();
-      final camera = await PiCamera.openAsync();
+      // 0 is the first camera; a USB webcam comes after the Pi camera
+      final camera = await PiCamera.openAsync(demoInt('CAMERA', 0, max: 15));
       if (demoEnv('ROTATE') == '180') {
         await camera.flip(horizontal: true, vertical: true);
       }

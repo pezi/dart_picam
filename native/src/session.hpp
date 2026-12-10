@@ -24,6 +24,7 @@
 
 #include "h264_encoder.hpp"
 #include "picam.h"
+#include "soft_frame.hpp"
 #include "video_sink.hpp"
 #include "yuv_convert.hpp"
 
@@ -168,6 +169,7 @@ private:
 	int translateControl(libcamera::ControlList &out, int id, const std::vector<double> &values);
 
 	int configureLocked(picam_config_t *cfg);
+	int finishConfigure(picam_config_t *cfg);
 	int startLocked();
 	int stopLocked();
 	int stopRecordingLocked(picam_recording_stats_t *out);
@@ -179,11 +181,14 @@ private:
 	void process(const std::shared_ptr<CompletedRequest> &cr);
 	void requeue(libcamera::Request *request, uint64_t generation);
 	void updateMetadata(libcamera::Request *request);
-	void convertPreview(libcamera::Request *request);
+	void convertPreview(libcamera::Request *request, const std::shared_ptr<I420Buffer> &soft);
+	int configureSoftware(picam_config_t *c, libcamera::StreamRole role, libcamera::Size main_size,
+			      libcamera::Size preview_size, bool want_preview, unsigned int buffers);
+	std::shared_ptr<I420Buffer> decodeFrame(libcamera::FrameBuffer *buffer);
 	void postEvent(int32_t event, int64_t arg);
 	bool planesOf(libcamera::Request *request, const StreamInfo &info, const uint8_t **y,
 		      const uint8_t **u, const uint8_t **v);
-	std::shared_ptr<CompletedRequest> waitStill(int timeout_ms);
+	std::shared_ptr<CompletedRequest> waitStill(int timeout_ms, std::shared_ptr<I420Buffer> *soft);
 
 	std::shared_ptr<libcamera::Camera> camera_;
 	int index_;
@@ -209,6 +214,23 @@ private:
 	std::unique_ptr<libcamera::FrameBufferAllocator> allocator_;
 	std::vector<std::unique_ptr<libcamera::Request>> requests_;
 	std::map<libcamera::FrameBuffer *, MappedBuffer> mapped_;
+
+	/*
+	 * Cameras without YUV420 output (USB webcams): one YUYV or Motion JPEG
+	 * stream, converted to YUV420 in software. Flips and the smaller
+	 * preview are done in software too.
+	 */
+	bool software_ = false;
+	libcamera::PixelFormat source_format_;
+	uint32_t source_stride_ = 0;
+	bool source_full_range_ = true;
+	bool soft_hflip_ = false;
+	bool soft_vflip_ = false;
+	I420Pool soft_pool_;
+	std::vector<uint8_t> scaled_storage_;
+	I420Buffer scaled_; /* the preview, when smaller than the main image */
+	int64_t last_frame_ns_ = 0;
+	std::atomic<double> measured_fps_{ 0 };
 
 	/* request flow */
 	std::mutex requeue_mutex_;
@@ -242,6 +264,7 @@ private:
 	int still_frames_seen_ = 0;
 	std::chrono::steady_clock::time_point still_deadline_;
 	std::shared_ptr<CompletedRequest> still_result_;
+	std::shared_ptr<I420Buffer> still_soft_;
 
 	/* preview frames */
 	FramePool pool_;

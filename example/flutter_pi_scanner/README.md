@@ -67,6 +67,7 @@ cd flutter_pi_scanner
 |---|---|---|
 | `PICAM_DEMO_PHOTO_SIZE` | size of the photo, e.g. `1920x1440` | the sensor |
 | `PICAM_DEMO_ROTATE` | `180` for a camera mounted upside down | off |
+| `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_DIR` | where the scans are saved | `~/scans` |
 
 ## 🔬 Measured on a Raspberry Pi 3 Model B+

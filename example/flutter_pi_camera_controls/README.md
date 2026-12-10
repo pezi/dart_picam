@@ -45,6 +45,7 @@ cd flutter_pi_camera_controls
 | Variable | Meaning | Default |
 |---|---|---|
 | `PICAM_DEMO_ROTATE` | `180` for a camera mounted upside down | off |
+| `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_DIR` | where photos are saved | `~/picam_captures` |
 
 ## Good to know

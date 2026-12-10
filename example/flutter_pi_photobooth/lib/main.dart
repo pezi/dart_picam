@@ -10,6 +10,7 @@
 // mail account is a JSON file, see lib/mail_sender.dart.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dart_picam/dart_picam.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,7 +71,10 @@ class _BoothState extends State<_Booth> {
     try {
       // After a hot restart the native library may still hold the camera.
       Picam.reset();
-      final camera = await PiCamera.openAsync();
+      final camera = await PiCamera.openAsync(
+        // 0 is the first camera; a USB webcam comes after the Pi camera
+        int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
+      );
       if (_settings.rotate) {
         await camera.flip(horizontal: true, vertical: true);
       }

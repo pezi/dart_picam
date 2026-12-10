@@ -124,6 +124,7 @@ Environment variables for `./flutter-pi`:
 | `PICAM_DEMO_PHOTO_SIZE` | size of the photos | `1920x1080` |
 | `PICAM_DEMO_PREVIEW_WIDTH` | width of the live picture | 640 |
 | `PICAM_DEMO_ROTATE` | `180` for a camera mounted upside down | off |
+| `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_MIRROR` | `0`: live picture not mirrored | mirrored |
 | `PICAM_DEMO_COUNTDOWN` | seconds before a photo | 3 |
 | `PICAM_DEMO_IDLE` | seconds without a touch until the booth resets | 60 |
