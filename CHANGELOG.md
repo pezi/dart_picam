@@ -1,3 +1,34 @@
+## 0.3.0
+
+* Sound for video recordings: `VideoOptions(audio: AudioOptions())` records
+  a microphone as an Opus track into the MP4 file, in step with the picture.
+  Without a device name it is the microphone built into the USB webcam.
+* `Picam.microphones` lists the microphones; `CameraInfo.microphone` is the
+  one that belongs to a camera.
+* `RecordingStats.audioDuration` and `audioGaps`. A microphone lost during
+  a recording is reported on `PiCamera.errors` with the new
+  `PicamErrorCode.audio`; the video goes on without sound.
+* An outdated `libpicam.so` is reported as such ("rebuild it") even when it
+  lacks functions this version needs.
+* Sound needs `libasound2-dev` and `libopus-dev` when `libpicam.so` is
+  built; without them the library is built without sound.
+* Software H.264 encoder (OpenH264) for systems without the hardware
+  encoder, such as the Raspberry Pi 5. It is used automatically when there
+  is no hardware encoder; `VideoOptions.encoder` forces one of the two and
+  `RecordingStats.encoder` tells which was used. Needs `libopenh264-dev`
+  when `libpicam.so` is built. Not yet tested on a Raspberry Pi 5.
+* `CameraInfo.hasH264Encoder` now means "recording is possible" (hardware
+  or software encoder); `hasHardwareH264Encoder` and
+  `hasSoftwareH264Encoder` tell them apart. The constructor of `CameraInfo`
+  takes these two instead of `hasH264Encoder`.
+* A video larger than 1920x1080 is possible with the software encoder.
+* A webcam recording begins when the picture is flowing. Before, a webcam
+  that pauses after its first frame (Logitech C270) gave a video starting
+  with a still picture of one to three seconds.
+* `picam_cli`: `video --audio [--mic DEVICE]`, `video --encoder hw|soft`
+  and `mics`.
+* The native library has ABI version 2: rebuild `libpicam.so`.
+
 ## 0.2.0
 
 * USB webcams (UVC) through the same API as the Pi cameras: photos, live

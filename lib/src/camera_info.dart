@@ -89,7 +89,9 @@ class CameraInfo {
     required this.index,
     required this.id,
     required this.model,
-    required this.hasH264Encoder,
+    required this.hasHardwareH264Encoder,
+    this.hasSoftwareH264Encoder = false,
+    this.microphone,
     required this.properties,
     required this.controls,
     required this.modes,
@@ -112,7 +114,9 @@ class CameraInfo {
       index: json['index'] as int,
       id: json['id'] as String,
       model: json['model'] as String?,
-      hasH264Encoder: json['h264Encoder'] as bool? ?? false,
+      hasHardwareH264Encoder: json['h264Encoder'] as bool? ?? false,
+      hasSoftwareH264Encoder: json['softwareH264Encoder'] as bool? ?? false,
+      microphone: json['microphone'] as String?,
       properties: Map<String, Object?>.unmodifiable(
           json['properties'] as Map<String, dynamic>? ?? const {}),
       controls: Map<String, ControlRange>.unmodifiable(controls),
@@ -129,9 +133,22 @@ class CameraInfo {
   /// Sensor model, for example `ov5647` or `imx708`.
   final String? model;
 
-  /// Whether this Raspberry Pi has the H.264 hardware encoder needed for
-  /// video recording (all models before the Pi 5).
-  final bool hasH264Encoder;
+  /// Whether this Raspberry Pi has the H.264 hardware encoder (all models
+  /// before the Pi 5).
+  final bool hasHardwareH264Encoder;
+
+  /// Whether `libpicam.so` was built with the software H.264 encoder
+  /// (OpenH264), which records on systems without the hardware encoder.
+  final bool hasSoftwareH264Encoder;
+
+  /// Whether video recording is possible: there is a hardware or a software
+  /// H.264 encoder. See [VideoOptions.encoder].
+  bool get hasH264Encoder => hasHardwareH264Encoder || hasSoftwareH264Encoder;
+
+  /// The microphone built into this camera, as an ALSA device name; `null`
+  /// when it has none (the Pi cameras, some webcams). It is what
+  /// `VideoOptions(audio: AudioOptions())` records from.
+  final String? microphone;
 
   /// All libcamera properties of the camera by name.
   final Map<String, Object?> properties;

@@ -94,6 +94,7 @@ const _containers = {
   'dinf': 0,
   'stsd': 8, // version/flags, entry count
   'avc1': 78, // visual sample entry
+  'Opus': 28, // audio sample entry
 };
 
 /// Parses the box structure of an MP4 file; the result is a synthetic root.

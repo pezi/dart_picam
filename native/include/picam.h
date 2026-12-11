@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 /* Bumped whenever a struct layout or function signature changes. */
-#define PICAM_ABI_VERSION 1
+#define PICAM_ABI_VERSION 2
 
 typedef struct picam_handle picam_t;
 
@@ -49,7 +49,8 @@ enum {
 	PICAM_ERR_ENCODER = -9,
 	PICAM_ERR_NOMEM = -10,
 	PICAM_ERR_LIBCAMERA = -11,
-	PICAM_ERR_AGAIN = -12
+	PICAM_ERR_AGAIN = -12,
+	PICAM_ERR_AUDIO = -13 /* event only: the microphone of a recording was lost */
 };
 
 /* ---- use cases ---------------------------------------------------------- */
@@ -104,7 +105,7 @@ enum {
 
 /* PICAM_ABI_VERSION the library was built with. */
 PICAM_API int32_t picam_abi_version(void);
-/* Version of libpicam, for example "0.2.0". */
+/* Version of libpicam, for example "0.3.0". */
 PICAM_API const char *picam_version(void);
 /* Version of the libcamera library in use. */
 PICAM_API const char *picam_libcamera_version(void);
@@ -124,6 +125,13 @@ PICAM_API int32_t picam_camera_count(void);
  * process). Release `*out_json` with picam_free().
  */
 PICAM_API int32_t picam_camera_info_json(int32_t index, int32_t with_modes, char **out_json);
+/*
+ * Lists the microphones (ALSA capture devices) as a JSON array of objects
+ * with `device` (the name for picam_video_opts_t.audio_device), `card`,
+ * `name`, `usbId` and `usbPort`. Release `*out_json` with picam_free().
+ * PICAM_ERR_UNSUPPORTED when the library was built without sound.
+ */
+PICAM_API int32_t picam_audio_devices_json(char **out_json);
 /* Releases memory handed out by this library. */
 PICAM_API void picam_free(void *p);
 /*
@@ -228,6 +236,12 @@ enum {
 	PICAM_CONTAINER_MP4 = 2
 };
 
+enum {
+	PICAM_ENCODER_AUTO = 0,     /* hardware when the system has it, else software */
+	PICAM_ENCODER_HARDWARE = 1, /* bcm2835-codec (Raspberry Pi 4 and earlier)     */
+	PICAM_ENCODER_SOFTWARE = 2  /* OpenH264, baseline profile                     */
+};
+
 typedef struct {
 	uint32_t struct_size;
 	int32_t container;      /* PICAM_CONTAINER_*                             */
@@ -235,6 +249,13 @@ typedef struct {
 	int32_t intra_period;   /* frames between key frames, 0 = one per second */
 	int32_t profile;        /* 0 = high, 1 = main, 2 = baseline              */
 	int32_t inline_headers; /* != 0: repeat SPS/PPS with every key frame     */
+	int32_t audio;          /* != 0: record sound as Opus (MP4 only)         */
+	int32_t audio_bitrate;  /* bits per second, 0 = 64000 (mono) or 96000
+	                         * (stereo)                                      */
+	int32_t audio_channels; /* 1 or 2, 0 = mono                              */
+	char audio_device[128]; /* ALSA device, "" = the microphone built into
+	                         * the camera (USB webcams)                      */
+	int32_t encoder;        /* PICAM_ENCODER_*                               */
 } picam_video_opts_t;
 
 typedef struct {
@@ -242,11 +263,21 @@ typedef struct {
 	uint64_t bytes;
 	uint64_t dropped;
 	int64_t duration_us;
+	int64_t audio_duration_us; /* length of the sound track, 0 without one;
+	                            * shorter than the video if the microphone
+	                            * was lost (PICAM_EVENT_ERROR, PICAM_ERR_AUDIO) */
+	uint64_t audio_gaps;       /* times microphone data was lost or padded  */
+	int32_t encoder;           /* PICAM_ENCODER_HARDWARE or _SOFTWARE       */
+	int32_t reserved;
 } picam_recording_stats_t;
 
 /*
  * Starts recording the main stream. The camera must be running a
- * PICAM_USE_VIDEO configuration no larger than 1920x1080.
+ * PICAM_USE_VIDEO configuration; the hardware encoder takes no more than
+ * 1920x1080. Without a hardware encoder (Raspberry Pi 5) the software encoder
+ * is used, if the library was built with it. With `audio` set a
+ * microphone is recorded into the same MP4 file; it stays in step with the
+ * picture by the time stamps of both.
  */
 PICAM_API int32_t picam_start_recording(picam_t *h, const char *path, const picam_video_opts_t *opts);
 /* Blocking: flushes the encoder and finalises the file. `out` may be NULL. */

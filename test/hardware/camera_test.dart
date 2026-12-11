@@ -197,6 +197,56 @@ void main() {
       expect(camera.isRunning, isFalse);
     });
 
+    test('MP4 recording with the software encoder', () async {
+      if (!camera.info.hasSoftwareH264Encoder) {
+        markTestSkipped('libpicam.so was built without OpenH264');
+        return;
+      }
+      final path = '${out.path}/video_software.mp4';
+      final stats = await camera.recordVideo(path,
+          duration: const Duration(seconds: 3),
+          size: Resolution.vga,
+          options: const VideoOptions(encoder: VideoEncoder.software));
+      expect(stats.encoder, VideoEncoder.software);
+      expect(stats.frames, inInclusiveRange(70, 100));
+      expect(stats.dropped, lessThan(5));
+      final data = File(path).readAsBytesSync();
+      final root = parseMp4(data);
+      expect(root.children.map((b) => b.type), ['ftyp', 'mdat', 'moov']);
+      for (final box in ['avc1', 'avcC', 'stts', 'stss', 'stsz', 'co64']) {
+        expect(root.find(box), isNotNull, reason: 'box $box');
+      }
+      expect(mp4SampleCount(data), stats.frames);
+    });
+
+    test('raw H.264 stream of the software encoder', () async {
+      if (!camera.info.hasSoftwareH264Encoder) {
+        markTestSkipped('libpicam.so was built without OpenH264');
+        return;
+      }
+      final path = '${out.path}/video_software.h264';
+      final stats = await camera.recordVideo(path,
+          duration: const Duration(seconds: 3),
+          size: Resolution.vga,
+          options: const VideoOptions(encoder: VideoEncoder.software));
+      expect(stats.encoder, VideoEncoder.software);
+      final types = nalTypes(File(path).readAsBytesSync());
+      expect(types.first, 7, reason: 'the stream starts with an SPS');
+      expect(types, contains(8));
+      expect(types.where((t) => t == 5), isNotEmpty);
+      expect(types.where((t) => t == 1), isNotEmpty);
+    });
+
+    test('the hardware encoder is used when there is one', () async {
+      if (!camera.info.hasHardwareH264Encoder) {
+        markTestSkipped('no hardware encoder on this system');
+        return;
+      }
+      final stats = await camera.recordVideo('${out.path}/video_auto.mp4',
+          duration: const Duration(seconds: 1));
+      expect(stats.encoder, VideoEncoder.hardware);
+    });
+
     test('MP4 recording with preview frames', () async {
       final path = '${out.path}/video.mp4';
       var previewFrames = 0;

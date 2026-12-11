@@ -70,7 +70,7 @@ int32_t picam_abi_version(void)
 
 const char *picam_version(void)
 {
-	return "0.2.0";
+	return "0.3.0";
 }
 
 const char *picam_libcamera_version(void)
@@ -110,6 +110,25 @@ int32_t picam_camera_info_json(int32_t index, int32_t with_modes, char **out_jso
 		int ret = Manager::instance().cameraInfoJson(index, with_modes != 0, json, error);
 		if (ret != PICAM_OK)
 			return global_fail(ret, error);
+		char *copy = static_cast<char *>(malloc(json.size() + 1));
+		if (!copy)
+			return global_fail(PICAM_ERR_NOMEM, "out of memory");
+		memcpy(copy, json.c_str(), json.size() + 1);
+		*out_json = copy;
+		return static_cast<int>(PICAM_OK);
+	});
+}
+
+int32_t picam_audio_devices_json(char **out_json)
+{
+	if (!out_json)
+		return global_fail(PICAM_ERR_INVALID_ARG, "out_json is NULL");
+	return guarded([&] {
+		if (!picam::audio_supported())
+			return global_fail(PICAM_ERR_UNSUPPORTED,
+					   "libpicam was built without sound (needs libasound2-dev and "
+					   "libopus-dev)");
+		std::string json = picam::audio_devices_json();
 		char *copy = static_cast<char *>(malloc(json.size() + 1));
 		if (!copy)
 			return global_fail(PICAM_ERR_NOMEM, "out of memory");

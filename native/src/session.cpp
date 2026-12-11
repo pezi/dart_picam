@@ -777,8 +777,9 @@ void Session::onRequestCompleted(Request *request)
 	if (request->status() == Request::RequestCancelled)
 		return;
 	{
+		/* the time is taken here, before the frame waits for the process thread */
 		std::lock_guard<std::mutex> lock(queue_mutex_);
-		queue_.push_back(request);
+		queue_.push_back({ request, boottime_ns() });
 	}
 	queue_cond_.notify_one();
 }
@@ -792,15 +793,17 @@ void Session::processThread()
 	}
 	while (true) {
 		Request *request;
+		int64_t arrival_ns;
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex_);
 			queue_cond_.wait(lock, [&] { return quit_ || !queue_.empty(); });
 			if (quit_)
 				return;
-			request = queue_.front();
+			request = queue_.front().first;
+			arrival_ns = queue_.front().second;
 			queue_.pop_front();
 		}
-		process(std::make_shared<CompletedRequest>(this, request, generation));
+		process(std::make_shared<CompletedRequest>(this, request, generation), arrival_ns);
 	}
 }
 
@@ -820,7 +823,7 @@ void Session::requeue(Request *request, uint64_t generation)
 	camera_->queueRequest(request);
 }
 
-void Session::process(const std::shared_ptr<CompletedRequest> &cr)
+void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arrival_ns)
 {
 	Request *request = cr->request();
 	FrameBuffer *buffer = request->findBuffer(main_.stream);
@@ -828,6 +831,18 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr)
 		return; /* failed or start-up frame: hand it straight back */
 
 	updateMetadata(request);
+
+	/*
+	 * How many frames in a row came without a pause, for the start of a
+	 * recording. A pause is two and a half frame intervals, and at least a
+	 * quarter of a second.
+	 */
+	double frame_rate = measured_fps_;
+	if (frame_rate <= 0)
+		frame_rate = fps_ > 0 ? fps_ : 30.0;
+	const int64_t flowing_ns = std::max<int64_t>(250000000LL, static_cast<int64_t>(2.5e9 / frame_rate));
+	flowing_frames_ = arrival_ns - last_frame_arrival_ns_ <= flowing_ns ? flowing_frames_ + 1 : 0;
+	last_frame_arrival_ns_ = arrival_ns;
 
 	std::shared_ptr<I420Buffer> soft;
 	if (software_) {
@@ -876,13 +891,55 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr)
 				int64_t ts = static_cast<int64_t>(buffer->metadata().timestamp);
 				if (auto v = request->metadata().get(controls::SensorTimestamp))
 					ts = *v;
-				if (record_base_ns_ < 0)
-					record_base_ns_ = ts;
-				int64_t ts_us = (ts - record_base_ns_) / 1000;
-				bool queued = soft ? encoder_->encode(soft->fd, soft->size, ts_us, soft)
-						   : encoder_->encode(it->second.fd, it->second.total, ts_us, cr);
-				if (!queued)
-					record_dropped_++;
+				/*
+				 * A recording begins when the picture is flowing. Some webcams
+				 * pause for a second or two after their first frames, or
+				 * while their microphone is switched on, and may deliver an
+				 * old frame first. Such frames are left out: the video would
+				 * begin with a still picture, and its sound would start apart
+				 * from it.
+				 */
+				bool stale = false;
+				if (record_base_ns_ < 0) {
+					int64_t real = frame_time_to_boottime(ts);
+					bool old = (software_ || audio_) && arrival_ns - real > flowing_ns;
+					bool paused = software_ && flowing_frames_ < 5;
+					/* a camera that never gets there is recorded as it is */
+					const int64_t patience_ns = 3000000000LL;
+					if (arrival_ns < record_fresh_deadline_ns_)
+						stale = old || paused;
+					else if (arrival_ns < record_fresh_deadline_ns_ + patience_ns)
+						stale = old;
+					else if (old)
+						real = arrival_ns;
+					if (!stale && audio_)
+						audio_->setVideoStart(real);
+				}
+				if (!stale) {
+					if (record_base_ns_ < 0)
+						record_base_ns_ = ts;
+					int64_t ts_us = (ts - record_base_ns_) / 1000;
+					VideoFrame frame;
+					bool queued = false;
+					if (soft) {
+						frame.fd = soft->fd;
+						frame.size = soft->size;
+						frame.y = soft->y();
+						frame.u = soft->u();
+						frame.v = soft->v();
+						frame.stride = soft->stride;
+						frame.chroma_stride = soft->chromaStride();
+						queued = encoder_->encodeFrame(frame, ts_us, soft);
+					} else if (planesOf(request, main_, &frame.y, &frame.u, &frame.v)) {
+						frame.fd = it->second.fd;
+						frame.size = it->second.total;
+						frame.stride = main_.stride;
+						frame.chroma_stride = main_.stride / 2;
+						queued = encoder_->encodeFrame(frame, ts_us, cr);
+					}
+					if (!queued)
+						record_dropped_++;
+				}
 			}
 		}
 	}
@@ -1429,14 +1486,37 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 		return fail(PICAM_ERR_BUSY, "a recording is already in progress");
 	if (current_.use_case != PICAM_USE_VIDEO)
 		return fail(PICAM_ERR_STATE, "recording needs a video configuration (PICAM_USE_VIDEO)");
-	if (main_.width > 1920 || main_.height > 1920)
-		return fail(PICAM_ERR_UNSUPPORTED, "the hardware encoder is limited to 1920x1080");
-	if (H264Encoder::findDevice().empty())
-		return fail(PICAM_ERR_UNSUPPORTED,
-			    "no H.264 hardware encoder (bcm2835-codec-encode) on this system");
-	if (software_ && !soft_pool_.dmabuf())
-		return fail(PICAM_ERR_UNSUPPORTED,
-			    "recording from this camera needs a DMA heap (/dev/dma_heap, group video)");
+
+	/* which encoder: the hardware one where it exists and can take the frames */
+	int wanted = opts ? opts->encoder : PICAM_ENCODER_AUTO;
+	if (wanted < PICAM_ENCODER_AUTO || wanted > PICAM_ENCODER_SOFTWARE)
+		return fail(PICAM_ERR_INVALID_ARG, "unknown encoder");
+	bool hardware = !H264Encoder::findDevice().empty();
+	bool too_large = main_.width > 1920 || main_.height > 1920;
+	bool no_dmabuf = software_ && !soft_pool_.dmabuf();
+	bool use_software;
+	if (wanted == PICAM_ENCODER_SOFTWARE) {
+		use_software = true;
+	} else if (wanted == PICAM_ENCODER_HARDWARE) {
+		use_software = false;
+	} else {
+		use_software = soft_h264_supported() && (!hardware || too_large || no_dmabuf);
+	}
+	if (use_software) {
+		if (!soft_h264_supported())
+			return fail(PICAM_ERR_UNSUPPORTED,
+				    "libpicam was built without the software H.264 encoder (needs libopenh264-dev)");
+	} else {
+		if (!hardware)
+			return fail(PICAM_ERR_UNSUPPORTED,
+				    "no H.264 hardware encoder (bcm2835-codec-encode) on this system, and "
+				    "libpicam was built without the software encoder (needs libopenh264-dev)");
+		if (too_large)
+			return fail(PICAM_ERR_UNSUPPORTED, "the hardware encoder is limited to 1920x1080");
+		if (no_dmabuf)
+			return fail(PICAM_ERR_UNSUPPORTED,
+				    "recording from this camera needs a DMA heap (/dev/dma_heap, group video)");
+	}
 
 	std::string file(path);
 	int container = opts ? opts->container : PICAM_CONTAINER_AUTO;
@@ -1456,11 +1536,56 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	if (software_ && measured_fps_ > 0)
 		fps = std::round(measured_fps_ * 10) / 10;
 
+	/* the microphone is opened first: it is the part most likely to fail */
+	std::unique_ptr<AudioRecorder> audio;
+	if (opts && opts->audio) {
+		if (container != PICAM_CONTAINER_MP4)
+			return fail(PICAM_ERR_INVALID_ARG, "sound needs an MP4 file, a raw H.264 stream has none");
+		if (!audio_supported())
+			return fail(PICAM_ERR_UNSUPPORTED,
+				    "libpicam was built without sound (needs libasound2-dev and libopus-dev)");
+		if (opts->audio_channels < 0 || opts->audio_channels > 2)
+			return fail(PICAM_ERR_INVALID_ARG, "sound has 1 or 2 channels");
+		AudioParams ap;
+		ap.device.assign(opts->audio_device, strnlen(opts->audio_device, sizeof(opts->audio_device)));
+		if (ap.device.empty())
+			ap.device = find_camera_microphone(camera_->id());
+		if (ap.device.empty())
+			return fail(PICAM_ERR_INVALID_ARG,
+				    "this camera has no microphone of its own; name one of "
+				    "picam_audio_devices_json() in audio_device");
+		ap.channels = opts->audio_channels;
+		ap.bitrate = opts->audio_bitrate;
+		audio = std::make_unique<AudioRecorder>();
+		std::string audio_error;
+		bool audio_started = audio->start(
+			ap,
+			[this](const uint8_t *bytes, size_t length, uint32_t samples) {
+				if (record_failed_)
+					return false;
+				if (!sink_->writeAudio(bytes, length, samples)) {
+					record_failed_ = true;
+					postEvent(PICAM_EVENT_ERROR, PICAM_ERR_IO);
+					return false;
+				}
+				return true;
+			},
+			[this] {
+				/* the video goes on without sound */
+				postEvent(PICAM_EVENT_ERROR, PICAM_ERR_AUDIO);
+			},
+			audio_error);
+		if (!audio_started)
+			return fail(PICAM_ERR_IO, audio_error);
+	}
+
 	std::unique_ptr<VideoSink> sink;
 	if (container == PICAM_CONTAINER_MP4) {
 		auto mp4 = std::make_unique<Mp4Sink>(main_.width, main_.height, fps);
 		if (!mp4->open(file))
 			return fail(PICAM_ERR_IO, mp4->error());
+		if (audio)
+			mp4->enableAudio(audio->channels(), audio->preSkip());
 		sink = std::move(mp4);
 	} else {
 		auto raw = std::make_unique<RawFileSink>();
@@ -1493,8 +1618,14 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	record_last_us_ = -1;
 	record_failed_ = false;
 	record_base_ns_ = -1;
+	record_fresh_deadline_ns_ = boottime_ns() + 3000000000LL;
 
-	auto encoder = std::make_unique<H264Encoder>();
+	std::unique_ptr<VideoEncoder> encoder;
+	if (use_software)
+		encoder = std::make_unique<SoftH264Encoder>();
+	else
+		encoder = std::make_unique<H264Encoder>();
+	record_encoder_ = use_software ? PICAM_ENCODER_SOFTWARE : PICAM_ENCODER_HARDWARE;
 	std::string error;
 	bool started = encoder->start(
 		params,
@@ -1513,6 +1644,7 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 		},
 		error);
 	if (!started) {
+		audio.reset();
 		sink_->finish();
 		sink_.reset();
 		remove(file.c_str());
@@ -1521,6 +1653,7 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 
 	std::lock_guard<std::mutex> rec(record_mutex_);
 	encoder_ = std::move(encoder);
+	audio_ = std::move(audio);
 	recording_ = true;
 	return PICAM_OK;
 }
@@ -1538,11 +1671,22 @@ int Session::stopRecordingLocked(picam_recording_stats_t *out)
 	if (!recording_)
 		return fail(PICAM_ERR_STATE, "no recording is in progress");
 
-	std::unique_ptr<H264Encoder> encoder;
+	std::unique_ptr<VideoEncoder> encoder;
+	std::unique_ptr<AudioRecorder> audio;
 	{
 		std::lock_guard<std::mutex> rec(record_mutex_);
 		recording_ = false;
 		encoder = std::move(encoder_);
+		audio = std::move(audio_);
+	}
+	/* both end now; the encoder then delivers the frames it still holds */
+	uint64_t audio_samples = 0;
+	uint64_t audio_gaps = 0;
+	if (audio) {
+		audio->stop();
+		audio_samples = audio->samples();
+		audio_gaps = audio->gaps();
+		audio.reset();
 	}
 	encoder->stop();
 	encoder.reset();
@@ -1557,6 +1701,10 @@ int Session::stopRecordingLocked(picam_recording_stats_t *out)
 		out->bytes = bytes;
 		out->dropped = record_dropped_;
 		out->duration_us = record_first_us_ >= 0 ? record_last_us_ - record_first_us_ : 0;
+		out->audio_duration_us = static_cast<int64_t>(audio_samples * 1000000ULL / kAudioRate);
+		out->audio_gaps = audio_gaps;
+		out->encoder = record_encoder_;
+		out->reserved = 0;
 	}
 	if (!ok || record_failed_)
 		return fail(PICAM_ERR_IO, error.empty() ? "writing the recording failed" : error);

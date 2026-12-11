@@ -78,12 +78,40 @@ void main() {
   });
 
   group('CameraInfo with missing data', () {
+    test('webcam with a microphone', () {
+      final info = CameraInfo.fromJson(
+          '{"index":2,"id":"/base/usb@0,0-1.3:1.0-046d:0825","model":"UVC Camera",'
+          '"properties":{"PipelineHandler":"uvcvideo"},"controls":{},"modes":null,'
+          '"microphone":"plughw:CARD=U0x46d0x825,DEV=0"}');
+      expect(info.isUsb, isTrue);
+      expect(info.microphone, 'plughw:CARD=U0x46d0x825,DEV=0');
+    });
+
+    test('recording is possible with either encoder', () {
+      CameraInfo parse(String encoders) =>
+          CameraInfo.fromJson('{"index":0,"id":"x","model":null,$encoders'
+              '"properties":{},"controls":{},"modes":null}');
+      // a Raspberry Pi 5 with a library built with OpenH264
+      final pi5 = parse('"h264Encoder":false,"softwareH264Encoder":true,');
+      expect(pi5.hasHardwareH264Encoder, isFalse);
+      expect(pi5.hasSoftwareH264Encoder, isTrue);
+      expect(pi5.hasH264Encoder, isTrue);
+      // a Raspberry Pi 4 with a library from before the software encoder
+      final pi4 = parse('"h264Encoder":true,');
+      expect(pi4.hasHardwareH264Encoder, isTrue);
+      expect(pi4.hasSoftwareH264Encoder, isFalse);
+      expect(pi4.hasH264Encoder, isTrue);
+    });
+
     test('camera in use by another process has no modes', () {
       final info = CameraInfo.fromJson(
           '{"index":1,"id":"x","model":null,"properties":{},"controls":{},"modes":null}');
       expect(info.modes, isNull);
       expect(info.model, isNull);
       expect(info.hasH264Encoder, isFalse);
+      expect(info.hasHardwareH264Encoder, isFalse);
+      expect(info.hasSoftwareH264Encoder, isFalse);
+      expect(info.microphone, isNull);
       expect(info.location, isNull);
       expect(info.rotation, 0);
       expect(info.pixelArraySize, isNull);

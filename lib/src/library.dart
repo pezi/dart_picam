@@ -217,14 +217,16 @@ PicamBindings _load() {
         'Searched:\n  ${candidates.join('\n  ')}\n  $picamLibraryName (system library path)');
   }
 
-  final loaded = PicamBindings(library);
-  final abi = loaded.abiVersion();
+  // The version is checked before the other functions are looked up: an
+  // older library lacks some of them, and that failure would hide the reason.
+  final abi = libraryAbiVersion(library);
   if (abi != picamAbiVersion) {
     throw PicamException(
         PicamErrorCode.abiMismatch,
         '$path has ABI version $abi, this version of dart_picam needs '
         '$picamAbiVersion. Rebuild it with `dart run dart_picam:build_native`.');
   }
+  final loaded = PicamBindings(library);
   _loadedPath = path;
   return loaded;
 }

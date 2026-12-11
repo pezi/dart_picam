@@ -17,7 +17,8 @@ Future<void> main(List<String> args) async {
   final camera = PiCamera.open();
   try {
     if (!camera.info.hasH264Encoder) {
-      print('This Raspberry Pi has no H.264 hardware encoder.');
+      print('No H.264 encoder: this Raspberry Pi has no hardware encoder, '
+          'and libpicam.so was built without libopenh264-dev.');
       return;
     }
     print('recording $seconds s to $path ...');

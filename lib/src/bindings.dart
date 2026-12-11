@@ -17,7 +17,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 /// The ABI version these bindings were written for (PICAM_ABI_VERSION).
-const int picamAbiVersion = 1;
+const int picamAbiVersion = 2;
 
 /// PICAM_OK
 const int picamOk = 0;
@@ -133,7 +133,20 @@ final class PicamVideoOpts extends Struct {
   external int profile;
   @Int32()
   external int inlineHeaders;
+  @Int32()
+  external int audio;
+  @Int32()
+  external int audioBitrate;
+  @Int32()
+  external int audioChannels;
+  @Array(128)
+  external Array<Uint8> audioDevice;
+  @Int32()
+  external int encoder;
 }
+
+/// Size of `picam_video_opts_t.audio_device`, including the final 0.
+const int picamAudioDeviceLength = 128;
 
 /// `picam_recording_stats_t`
 final class PicamRecordingStats extends Struct {
@@ -145,6 +158,14 @@ final class PicamRecordingStats extends Struct {
   external int dropped;
   @Int64()
   external int durationUs;
+  @Int64()
+  external int audioDurationUs;
+  @Uint64()
+  external int audioGaps;
+  @Int32()
+  external int encoder;
+  @Int32()
+  external int reserved;
 }
 
 /// `picam_frame_t`
@@ -185,6 +206,8 @@ typedef _SetLogLevelN = Void Function(Int32);
 typedef _SetLogLevelD = void Function(int);
 typedef _CameraInfoJsonN = Int32 Function(Int32, Int32, Pointer<Pointer<Utf8>>);
 typedef _CameraInfoJsonD = int Function(int, int, Pointer<Pointer<Utf8>>);
+typedef _JsonOutN = Int32 Function(Pointer<Pointer<Utf8>>);
+typedef _JsonOutD = int Function(Pointer<Pointer<Utf8>>);
 typedef _FreeN = Void Function(Pointer<Void>);
 typedef _FreeD = void Function(Pointer<Void>);
 typedef _OpenN = Int32 Function(Int32, Pointer<Pointer<PicamHandle>>);
@@ -239,6 +262,10 @@ typedef _FrameWaitN = Int32 Function(
 typedef _FrameWaitD = int Function(
     Pointer<PicamHandle>, int, Pointer<PicamFrame>);
 
+/// `picam_abi_version()` of [library], without looking up anything else.
+int libraryAbiVersion(DynamicLibrary library) => library
+    .lookupFunction<_IntVoidN, _IntVoidD>('picam_abi_version', isLeaf: true)();
+
 /// The functions of `libpicam.so`.
 class PicamBindings {
   /// Looks up every function in [library].
@@ -261,6 +288,8 @@ class PicamBindings {
         cameraInfoJson =
             library.lookupFunction<_CameraInfoJsonN, _CameraInfoJsonD>(
                 'picam_camera_info_json'),
+        audioDevicesJson = library
+            .lookupFunction<_JsonOutN, _JsonOutD>('picam_audio_devices_json'),
         free =
             library.lookupFunction<_FreeN, _FreeD>('picam_free', isLeaf: true),
         freePointer = library.lookup<NativeFunction<_FreeN>>('picam_free'),
@@ -312,6 +341,9 @@ class PicamBindings {
         frameRelease = library.lookupFunction<_FrameAcquireN, _FrameAcquireD>(
             'picam_frame_release',
             isLeaf: true);
+
+  // int32_t picam_audio_devices_json(char **out_json);
+  final _JsonOutD audioDevicesJson;
 
   // int32_t picam_abi_version(void);
   final _IntVoidD abiVersion;

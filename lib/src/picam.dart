@@ -4,6 +4,7 @@
 
 // Library level functions: versions, attached cameras, native library.
 
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
@@ -80,6 +81,29 @@ abstract final class Picam {
     final path = loadedLibraryPath;
     final json = await Isolate.run(() => _queryCameraJson(path));
     return json.map(CameraInfo.fromJson).toList();
+  }
+
+  /// The microphones of this system (ALSA capture devices), for
+  /// [AudioOptions.device]. A USB webcam with a microphone is listed here
+  /// too; [CameraInfo.microphone] tells which one belongs to a camera.
+  ///
+  /// Throws [PicamErrorCode.unsupported] when `libpicam.so` was built
+  /// without sound.
+  static List<Microphone> get microphones {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      final code = bindings.audioDevicesJson(out);
+      if (code != picamOk) {
+        throwGlobalError(code);
+      }
+      final json = out.value.toDartString();
+      bindings.free(out.value.cast());
+      return (jsonDecode(json) as List<dynamic>)
+          .map((m) => Microphone.fromJson(m as Map<String, dynamic>))
+          .toList();
+    } finally {
+      calloc.free(out);
+    }
   }
 
   /// How much libcamera logs to stderr; the default is

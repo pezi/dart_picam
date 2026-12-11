@@ -7,6 +7,7 @@
  */
 #include "video_sink.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -80,6 +81,7 @@ private:
 };
 
 const uint32_t kTimescale = 90000;
+const uint32_t kAudioTimescale = 48000;
 
 int64_t to_timescale(int64_t us)
 {
@@ -203,8 +205,31 @@ bool Mp4Sink::open(const std::string &path)
 	return put(head.data(), head.size());
 }
 
+void Mp4Sink::enableAudio(int channels, int pre_skip)
+{
+	audio_ = true;
+	audio_channels_ = channels;
+	audio_pre_skip_ = pre_skip;
+}
+
+bool Mp4Sink::writeAudio(const uint8_t *data, size_t size, uint32_t samples)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!file_ || !audio_ || !error_.empty())
+		return false;
+	AudioSample s;
+	s.offset = pos_;
+	s.size = static_cast<uint32_t>(size);
+	s.samples = samples;
+	if (!put(data, size))
+		return false;
+	audio_samples_.push_back(s);
+	return true;
+}
+
 bool Mp4Sink::write(const uint8_t *data, size_t size, int64_t timestamp_us, bool keyframe)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	if (!file_)
 		return false;
 	if (!error_.empty())
@@ -262,9 +287,18 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	}
 	if (!deltas.empty())
 		deltas.back() = deltas.size() > 1 ? deltas[deltas.size() - 2] : nominal;
-	uint64_t duration = 0;
+	uint64_t video_duration = 0;
 	for (uint32_t d : deltas)
-		duration += d;
+		video_duration += d;
+
+	/* the sound track counts in samples (48 kHz) */
+	uint64_t audio_total = 0;
+	for (const AudioSample &s : audio_samples_)
+		audio_total += s.samples;
+	bool with_audio = audio_ && !audio_samples_.empty();
+	uint64_t audio_pre_skip = std::min<uint64_t>(audio_pre_skip_, audio_total);
+	uint64_t audio_duration = (audio_total - audio_pre_skip) * kTimescale / kAudioTimescale;
+	uint64_t duration = with_audio ? std::max(video_duration, audio_duration) : video_duration;
 
 	std::vector<uint8_t> out;
 	BoxWriter w(out);
@@ -280,7 +314,7 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	w.zeros(10);
 	w.matrix();
 	w.zeros(24);
-	w.u32(2); /* next track id */
+	w.u32(with_audio ? 3 : 2); /* next track id */
 	w.end(mvhd);
 
 	size_t trak = w.begin("trak");
@@ -290,7 +324,7 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	w.u32(0);
 	w.u32(1); /* track id */
 	w.u32(0);
-	w.u32(static_cast<uint32_t>(duration));
+	w.u32(static_cast<uint32_t>(video_duration));
 	w.zeros(8);
 	w.u16(0); /* layer */
 	w.u16(0); /* alternate group */
@@ -307,7 +341,7 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	w.u32(0);
 	w.u32(0);
 	w.u32(kTimescale);
-	w.u32(static_cast<uint32_t>(duration));
+	w.u32(static_cast<uint32_t>(video_duration));
 	w.u16(0x55C4); /* language: und */
 	w.u16(0);
 	w.end(mdhd);
@@ -426,12 +460,145 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	w.end(minf);
 	w.end(mdia);
 	w.end(trak);
+
+	if (with_audio) {
+		size_t atrak = w.begin("trak");
+
+		size_t atkhd = w.beginFull("tkhd", 0, 3);
+		w.u32(0);
+		w.u32(0);
+		w.u32(2); /* track id */
+		w.u32(0);
+		w.u32(static_cast<uint32_t>(audio_duration));
+		w.zeros(8);
+		w.u16(0);      /* layer */
+		w.u16(0);      /* alternate group */
+		w.u16(0x0100); /* volume 1.0 */
+		w.u16(0);
+		w.matrix();
+		w.u32(0);
+		w.u32(0);
+		w.end(atkhd);
+
+		/* skips the samples the decoder needs to settle (Opus pre-skip) */
+		size_t edts = w.begin("edts");
+		size_t elst = w.beginFull("elst", 0, 0);
+		w.u32(1);
+		w.u32(static_cast<uint32_t>(audio_duration));
+		w.u32(static_cast<uint32_t>(audio_pre_skip)); /* media time */
+		w.u32(0x00010000);                            /* rate 1.0 */
+		w.end(elst);
+		w.end(edts);
+
+		size_t amdia = w.begin("mdia");
+
+		size_t amdhd = w.beginFull("mdhd", 0, 0);
+		w.u32(0);
+		w.u32(0);
+		w.u32(kAudioTimescale);
+		w.u32(static_cast<uint32_t>(audio_total));
+		w.u16(0x55C4);
+		w.u16(0);
+		w.end(amdhd);
+
+		size_t ahdlr = w.beginFull("hdlr", 0, 0);
+		w.u32(0);
+		w.bytes(reinterpret_cast<const uint8_t *>("soun"), 4);
+		w.zeros(12);
+		w.bytes(reinterpret_cast<const uint8_t *>("SoundHandler"), 13);
+		w.end(ahdlr);
+
+		size_t aminf = w.begin("minf");
+
+		size_t smhd = w.beginFull("smhd", 0, 0);
+		w.u16(0); /* balance */
+		w.u16(0);
+		w.end(smhd);
+
+		size_t adinf = w.begin("dinf");
+		size_t adref = w.beginFull("dref", 0, 0);
+		w.u32(1);
+		size_t aurl = w.beginFull("url ", 0, 1);
+		w.end(aurl);
+		w.end(adref);
+		w.end(adinf);
+
+		size_t astbl = w.begin("stbl");
+
+		size_t astsd = w.beginFull("stsd", 0, 0);
+		w.u32(1);
+		size_t opus = w.begin("Opus");
+		w.zeros(6);
+		w.u16(1); /* data reference index */
+		w.zeros(8);
+		w.u16(static_cast<uint16_t>(audio_channels_));
+		w.u16(16); /* sample size */
+		w.u16(0);
+		w.u16(0);
+		w.u32(kAudioTimescale << 16);
+		size_t dops = w.begin("dOps");
+		w.u8(0); /* version */
+		w.u8(static_cast<uint8_t>(audio_channels_));
+		w.u16(static_cast<uint16_t>(audio_pre_skip_));
+		w.u32(kAudioTimescale); /* rate of the original signal */
+		w.u16(0);               /* output gain */
+		w.u8(0);                /* channel mapping family: mono or stereo */
+		w.end(dops);
+		w.end(opus);
+		w.end(astsd);
+
+		size_t astts = w.beginFull("stts", 0, 0);
+		size_t acount_pos = out.size();
+		w.u32(0);
+		uint32_t aruns = 0;
+		for (size_t i = 0; i < audio_samples_.size();) {
+			size_t j = i;
+			while (j < audio_samples_.size() && audio_samples_[j].samples == audio_samples_[i].samples)
+				j++;
+			w.u32(static_cast<uint32_t>(j - i));
+			w.u32(audio_samples_[i].samples);
+			aruns++;
+			i = j;
+		}
+		out[acount_pos] = aruns >> 24;
+		out[acount_pos + 1] = aruns >> 16;
+		out[acount_pos + 2] = aruns >> 8;
+		out[acount_pos + 3] = aruns;
+		w.end(astts);
+
+		size_t astsc = w.beginFull("stsc", 0, 0);
+		w.u32(1);
+		w.u32(1);
+		w.u32(1);
+		w.u32(1);
+		w.end(astsc);
+
+		size_t astsz = w.beginFull("stsz", 0, 0);
+		w.u32(0);
+		w.u32(static_cast<uint32_t>(audio_samples_.size()));
+		for (const AudioSample &s : audio_samples_)
+			w.u32(s.size);
+		w.end(astsz);
+
+		size_t aco64 = w.beginFull("co64", 0, 0);
+		w.u32(static_cast<uint32_t>(audio_samples_.size()));
+		for (const AudioSample &s : audio_samples_)
+			w.u64(s.offset);
+		w.end(aco64);
+
+		w.end(astbl);
+		w.end(aminf);
+		w.end(amdia);
+		w.end(atrak);
+	}
+
 	w.end(moov);
 	return out;
 }
 
 bool Mp4Sink::finish()
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	if (!file_)
 		return false;
 	bool ok = error_.empty();

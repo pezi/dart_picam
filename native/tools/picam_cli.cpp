@@ -9,7 +9,9 @@
  *   picam_cli still  <file.jpg> [--size WxH] [--quality N]
  *   picam_cli frames [--size WxH] [--count N] [--dump file.ppm]
  *   picam_cli video  <file.h264|file.mp4> [--size WxH] [--duration S]
- *                    [--fps N] [--preview WxH]
+ *                    [--fps N] [--preview WxH] [--audio [--mic DEVICE]]
+ *                    [--encoder hw|soft]
+ *   picam_cli mics
  */
 #include <chrono>
 #include <cstdio>
@@ -37,6 +39,9 @@ struct Args {
 	int camera = 0;
 	bool hflip = false;
 	bool vflip = false;
+	bool audio = false;
+	std::string mic;
+	int encoder = PICAM_ENCODER_AUTO;
 };
 
 bool parse_size(const char *text, uint32_t *w, uint32_t *h)
@@ -51,8 +56,11 @@ int usage()
 			"       picam_cli frames [--size WxH] [--preview WxH] [--count N]\n"
 			"                        [--dump file.ppm]\n"
 			"       picam_cli video  <file.h264|file.mp4> [--size WxH] [--duration S]\n"
-			"                        [--fps N] [--preview WxH]\n"
-			"options for all but info: --camera N (default 0), --hflip, --vflip\n");
+			"                        [--fps N] [--preview WxH] [--audio [--mic DEVICE]]\n"
+			"                        [--encoder hw|soft]\n"
+			"       picam_cli mics\n"
+			"options for still, frames and video: --camera N (default 0), --hflip, --vflip\n"
+			"--audio records sound into an .mp4, from the microphone of the camera or --mic\n");
 	return 2;
 }
 
@@ -86,6 +94,16 @@ int cmd_info()
 		printf("%s\n", json);
 		picam_free(json);
 	}
+	return 0;
+}
+
+int cmd_mics()
+{
+	char *json = nullptr;
+	if (check(nullptr, picam_audio_devices_json(&json), "picam_audio_devices_json"))
+		return 1;
+	printf("%s\n", json);
+	picam_free(json);
 	return 0;
 }
 
@@ -200,6 +218,11 @@ int cmd_video(const Args &a)
 
 	picam_video_opts_t opts = {};
 	opts.struct_size = sizeof(opts);
+	opts.encoder = a.encoder;
+	if (a.audio || !a.mic.empty()) {
+		opts.audio = 1;
+		snprintf(opts.audio_device, sizeof(opts.audio_device), "%s", a.mic.c_str());
+	}
 	if (check(h, picam_start_recording(h, a.path.c_str(), &opts), "picam_start_recording")) {
 		picam_close(h);
 		return 1;
@@ -222,10 +245,14 @@ int cmd_video(const Args &a)
 
 	picam_recording_stats_t stats = {};
 	int ret = check(h, picam_stop_recording(h, &stats), "picam_stop_recording");
-	printf("recorded %llu frames, %llu bytes, %llu dropped, %.2f s (%.1f fps), %d preview frames\n",
+	printf("%s encoder: recorded %llu frames, %llu bytes, %llu dropped, %.2f s (%.1f fps), %d preview frames\n",
+	       stats.encoder == PICAM_ENCODER_SOFTWARE ? "software" : "hardware",
 	       static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.bytes),
 	       static_cast<unsigned long long>(stats.dropped), stats.duration_us / 1e6,
 	       stats.duration_us > 0 ? (stats.frames - 1) / (stats.duration_us / 1e6) : 0.0, preview_frames);
+	if (opts.audio)
+		printf("sound %.2f s, %llu gap(s)\n", stats.audio_duration_us / 1e6,
+		       static_cast<unsigned long long>(stats.audio_gaps));
 	picam_stop(h);
 	picam_close(h);
 	return ret == PICAM_OK ? 0 : 1;
@@ -260,6 +287,18 @@ int main(int argc, char **argv)
 			a.dump = argv[++i];
 		} else if (arg == "--camera" && has_value) {
 			a.camera = atoi(argv[++i]);
+		} else if (arg == "--encoder" && has_value) {
+			std::string value = argv[++i];
+			if (value == "hw")
+				a.encoder = PICAM_ENCODER_HARDWARE;
+			else if (value == "soft")
+				a.encoder = PICAM_ENCODER_SOFTWARE;
+			else
+				return usage();
+		} else if (arg == "--audio") {
+			a.audio = true;
+		} else if (arg == "--mic" && has_value) {
+			a.mic = argv[++i];
 		} else if (arg == "--hflip") {
 			a.hflip = true;
 		} else if (arg == "--vflip") {
@@ -274,6 +313,8 @@ int main(int argc, char **argv)
 	int result;
 	if (a.command == "info")
 		result = cmd_info();
+	else if (a.command == "mics")
+		result = cmd_mics();
 	else if (a.command == "still" && !a.path.empty())
 		result = cmd_still(a);
 	else if (a.command == "frames")

@@ -28,6 +28,7 @@ export 'src/frame.dart' show CameraFrame;
 export 'src/picam.dart' show Picam;
 export 'src/types.dart'
     show
+        AudioOptions,
         AutoExposureState,
         CameraConfig,
         CameraUseCase,
@@ -36,10 +37,12 @@ export 'src/types.dart'
         FrameMetadata,
         H264Profile,
         MeteringMode,
+        Microphone,
         PicamLogLevel,
         RecordingStats,
         Resolution,
         SensorModeSelection,
         VideoContainer,
+        VideoEncoder,
         VideoOptions,
         WhiteBalance;

@@ -101,8 +101,26 @@ enum VideoContainer {
   mp4,
 }
 
-/// H.264 profile of a recording.
+/// H.264 profile of a recording. The software encoder always produces
+/// [baseline].
 enum H264Profile { high, main, baseline }
+
+/// Which H.264 encoder records a video.
+enum VideoEncoder {
+  /// The hardware encoder where the system has one, otherwise the software
+  /// encoder. Also the software encoder for a video larger than 1920x1080.
+  auto,
+
+  /// The hardware encoder of the Raspberry Pi 4 and earlier models. Uses
+  /// almost no processor time; at most 1920x1080.
+  hardware,
+
+  /// The software encoder (OpenH264), the only one on a Raspberry Pi 5.
+  /// Needs a `libpicam.so` built with `libopenh264-dev`. It uses several
+  /// processor cores; frames it cannot keep up with are dropped and counted
+  /// in [RecordingStats.dropped].
+  software,
+}
 
 /// How much libcamera writes to stderr.
 enum PicamLogLevel { error, warning, info, debug }
@@ -213,6 +231,67 @@ class SensorModeSelection {
   final int bitDepth;
 }
 
+/// A microphone, as listed by [Picam.microphones].
+class Microphone {
+  /// Creates a microphone description.
+  const Microphone({
+    required this.device,
+    required this.card,
+    required this.name,
+    this.usbId,
+    this.usbPort,
+  });
+
+  /// Creates a description from the JSON of the native library.
+  factory Microphone.fromJson(Map<String, dynamic> json) => Microphone(
+        device: json['device'] as String,
+        card: json['card'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        usbId: json['usbId'] as String?,
+        usbPort: json['usbPort'] as String?,
+      );
+
+  /// The ALSA device name for [AudioOptions.device], e.g.
+  /// `plughw:CARD=C270,DEV=0`.
+  final String device;
+
+  /// ALSA's short name of the sound card.
+  final String card;
+
+  /// Readable name of the sound card.
+  final String name;
+
+  /// Vendor and product of a USB device, e.g. `046d:0825`; `null` for
+  /// other microphones.
+  final String? usbId;
+
+  /// Where a USB device is plugged in, e.g. `1.3`.
+  final String? usbPort;
+
+  @override
+  String toString() => '$name ($device)';
+}
+
+/// The sound track of a recording, see [VideoOptions.audio].
+class AudioOptions {
+  /// Records sound; without [device] from the microphone built into the
+  /// camera.
+  const AudioOptions({this.device, this.bitrate = 0, this.stereo = false});
+
+  /// The microphone: [Microphone.device] of one of [Picam.microphones].
+  /// `null` selects the microphone built into the camera
+  /// ([CameraInfo.microphone]); recording fails when it has none, as with
+  /// the Pi cameras.
+  final String? device;
+
+  /// Bits per second of the Opus stream, 0 for the default (64000, stereo
+  /// 96000).
+  final int bitrate;
+
+  /// Two channels instead of one. Webcam microphones are mono.
+  final bool stereo;
+}
+
 /// Options of a recording.
 class VideoOptions {
   /// Creates recording options; `0` selects defaults.
@@ -222,6 +301,8 @@ class VideoOptions {
     this.intraPeriod = 0,
     this.profile = H264Profile.high,
     this.inlineHeaders = false,
+    this.audio,
+    this.encoder = VideoEncoder.auto,
   });
 
   /// File format.
@@ -239,6 +320,13 @@ class VideoOptions {
   /// Repeats the stream headers with every key frame, which lets a raw
   /// H.264 stream be played from the middle.
   final bool inlineHeaders;
+
+  /// Records sound with the video, as an Opus track in the MP4 file. `null`
+  /// (the default) records no sound. Not possible with a raw H.264 stream.
+  final AudioOptions? audio;
+
+  /// The H.264 encoder to use.
+  final VideoEncoder encoder;
 }
 
 /// Result of a finished recording.
@@ -250,6 +338,9 @@ class RecordingStats {
     required this.bytes,
     required this.dropped,
     required this.duration,
+    this.audioDuration = Duration.zero,
+    this.audioGaps = 0,
+    this.encoder = VideoEncoder.hardware,
   });
 
   /// The file that was written.
@@ -267,6 +358,19 @@ class RecordingStats {
   /// Time between the first and the last frame.
   final Duration duration;
 
+  /// Length of the sound track; zero without one. Shorter than [duration]
+  /// when the microphone was lost during the recording, which
+  /// [PiCamera.errors] reports with [PicamErrorCode.audio].
+  final Duration audioDuration;
+
+  /// How often sound was lost or had to be padded with silence to stay in
+  /// step with the picture. 0 for a clean recording.
+  final int audioGaps;
+
+  /// The encoder that was used: [VideoEncoder.hardware] or
+  /// [VideoEncoder.software].
+  final VideoEncoder encoder;
+
   /// Average frames per second.
   double get fps => duration.inMicroseconds > 0 && frames > 1
       ? (frames - 1) * 1e6 / duration.inMicroseconds
@@ -275,7 +379,12 @@ class RecordingStats {
   @override
   String toString() =>
       'RecordingStats($path, $frames frames, $bytes bytes, $dropped dropped, '
-      '${(duration.inMilliseconds / 1000).toStringAsFixed(2)} s)';
+      '${(duration.inMilliseconds / 1000).toStringAsFixed(2)} s, '
+      '${encoder.name} encoder$_sound)';
+
+  String get _sound => audioDuration > Duration.zero
+      ? ', sound ${(audioDuration.inMilliseconds / 1000).toStringAsFixed(2)} s'
+      : '';
 }
 
 /// What the camera reported for the most recent frame.

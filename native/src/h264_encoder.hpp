@@ -21,32 +21,23 @@
 #include <string>
 #include <thread>
 
+#include "video_encoder.hpp"
+
 namespace picam {
 
-struct H264Params {
-	uint32_t width = 0;
-	uint32_t height = 0;
-	uint32_t stride = 0;
-	double fps = 30.0;
-	int bitrate = 0;      /* 0 = keep the driver default  */
-	int intra_period = 0; /* 0 = keep the driver default  */
-	int profile = 0;      /* 0 high, 1 main, 2 baseline   */
-	bool inline_headers = false;
-	bool rec709 = false;  /* else SMPTE 170M              */
-	bool full_range = false; /* sYCC, overrides rec709    */
-};
-
-class H264Encoder
+class H264Encoder : public VideoEncoder
 {
 public:
-	/* data, size, timestamp in microseconds, key frame */
-	using OutputCallback = std::function<void(const uint8_t *, size_t, int64_t, bool)>;
-
 	H264Encoder();
-	~H264Encoder();
+	~H264Encoder() override;
 
 	/* Finds the encoder device, configures it and starts its threads. */
-	bool start(const H264Params &params, OutputCallback output, std::string &error);
+	bool start(const H264Params &params, OutputCallback output, std::string &error) override;
+	/* The frame must be a dmabuf. */
+	bool encodeFrame(const VideoFrame &frame, int64_t timestamp_us, std::shared_ptr<void> keepalive) override
+	{
+		return frame.fd >= 0 && encode(frame.fd, frame.size, timestamp_us, std::move(keepalive));
+	}
 	/*
 	 * Queues one frame given as a dmabuf. `keepalive` is held until the
 	 * encoder has finished reading the buffer. Returns false when the
@@ -54,7 +45,7 @@ public:
 	 */
 	bool encode(int fd, size_t size, int64_t timestamp_us, std::shared_ptr<void> keepalive);
 	/* Waits for pending frames, then stops and releases the device. */
-	void stop();
+	void stop() override;
 
 	uint64_t framesIn() const { return frames_in_; }
 	uint64_t framesOut() const { return frames_out_; }

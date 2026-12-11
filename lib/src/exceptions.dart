@@ -40,6 +40,10 @@ enum PicamErrorCode {
   /// No data is available yet.
   again(-12),
 
+  /// The microphone of a recording stopped delivering sound. Reported on
+  /// [PiCamera.errors]; the video goes on without sound.
+  audio(-13),
+
   /// The native library `libpicam.so` could not be found or loaded.
   libraryNotFound(-100),
 

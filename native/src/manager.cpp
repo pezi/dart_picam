@@ -13,6 +13,7 @@
 #include <span>
 
 #include "h264_encoder.hpp"
+#include "audio.hpp"
 #include "json.hpp"
 
 using namespace libcamera;
@@ -308,6 +309,9 @@ int Manager::cameraInfoJson(int index, bool with_modes, std::string &json, std::
 		w.null();
 	w.key("h264Encoder");
 	w.value(!H264Encoder::findDevice().empty());
+	/* whether this build of the library can encode H.264 without it */
+	w.key("softwareH264Encoder");
+	w.value(soft_h264_supported());
 
 	w.key("properties");
 	w.beginObject();
@@ -378,6 +382,13 @@ int Manager::cameraInfoJson(int index, bool with_modes, std::string &json, std::
 	} else {
 		w.null();
 	}
+	/* the microphone built into a USB webcam, as an ALSA device name */
+	w.key("microphone");
+	std::string microphone = find_camera_microphone(camera->id());
+	if (microphone.empty())
+		w.null();
+	else
+		w.value(microphone);
 	w.endObject();
 	json = w.str();
 	return PICAM_OK;

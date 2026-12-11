@@ -50,6 +50,17 @@ Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
    sudo apt install -y cmake g++ pkg-config libcamera-dev libjpeg-dev
    ```
 
+   Optional, each adds a feature to the library when it is built (a library
+   built with them needs `libasound2`, `libopus0` or `libopenh264` on every
+   device it is copied to):
+
+   ```bash
+   # videos with sound
+   sudo apt install -y libasound2-dev libopus-dev
+   # video recording without the hardware encoder (Raspberry Pi 5)
+   sudo apt install -y libopenh264-dev
+   ```
+
 2. Add the package to your project:
 
    ```bash
@@ -149,6 +160,81 @@ await camera.stopRecording();
 stays usable when the program is killed, and can be put into a container
 later (`ffmpeg -framerate 30 -i long.h264 -c copy long.mp4`).
 
+### Hardware and software encoder
+
+The Raspberry Pi 4 and earlier models encode H.264 in hardware, with almost
+no processor load. The Raspberry Pi 5 has no such encoder; there dart_picam
+encodes in software with [OpenH264](https://www.openh264.org) (BSD
+licence), if `libopenh264-dev` was installed when `libpicam.so` was built.
+The right one is chosen automatically:
+
+```dart
+print(camera.info.hasH264Encoder); // true when recording is possible
+final stats = await camera.recordVideo('video.mp4');
+print(stats.encoder); // VideoEncoder.hardware or VideoEncoder.software
+
+// force the software encoder, e.g. for a video larger than 1920x1080
+await camera.startRecording('video.mp4',
+    options: const VideoOptions(encoder: VideoEncoder.software));
+```
+
+The software encoder produces the baseline profile and uses up to four
+processor cores. Frames it cannot keep up with are dropped and counted in
+`RecordingStats.dropped`. Measured on a Raspberry Pi 4 (slower than a Pi 5)
+with a Pi camera at 30 fps:
+
+| Size | Frames per second | Processor load |
+|---|---|---|
+| 640x480 | 30 | 0.5 cores |
+| 1280x720 | 30 | 1.2 cores |
+| 1920x1080 | 28 (5 % of the frames dropped) | 2.6 cores |
+
+It has not been run on a Raspberry Pi 5 yet.
+
+### Videos with sound
+
+An MP4 recording can carry the sound of a microphone, encoded as Opus:
+
+```dart
+// a USB webcam: its built-in microphone
+await camera.recordVideo('talk.mp4',
+    duration: const Duration(seconds: 10),
+    options: const VideoOptions(audio: AudioOptions()));
+
+// a Pi camera, or another microphone: name it
+final mic = Picam.microphones.first;
+await camera.startRecording('talk.mp4',
+    options: VideoOptions(audio: AudioOptions(device: mic.device)));
+```
+
+`Picam.microphones` lists the ALSA capture devices, and
+`CameraInfo.microphone` is the one built into a webcam (`null` for the Pi
+cameras, which have none). Sound and picture are kept in step by their time
+stamps; `RecordingStats.audioGaps` counts how often sound was lost.
+
+* Sound needs the packages `libasound2-dev` and `libopus-dev` when
+  `libpicam.so` is built (see [Installation](#-installation)). Without them
+  the library is built without sound and these calls throw `unsupported`.
+* Opus in MP4 plays in VLC, mpv, ffmpeg, Chrome and Firefox, but not in
+  QuickTime Player or Safari. `ffmpeg -i talk.mp4 -c:v copy -c:a aac
+  talk_aac.mp4` converts the sound for those.
+* A raw `.h264` stream has no sound.
+* `AudioOptions(stereo: true)` records two channels. It needs a stereo
+  microphone (webcam microphones are mono, their sound would be the same on
+  both sides) and has not been tested yet.
+* Some webcams pause their picture when the microphone is switched on; see
+  "Start of a recording" under [USB webcams](#usb-webcams).
+* A microphone that another program is recording from cannot be used; the
+  recording then fails at once. If the microphone is lost during a
+  recording, the video goes on without sound: `PiCamera.errors` reports
+  `PicamErrorCode.audio` and `RecordingStats.audioDuration` is shorter than
+  the video.
+* With two webcams of the same model, `CameraInfo.microphone` is matched by
+  the USB port. On different USB controllers with the same port number both
+  may get the same microphone; name the device in `AudioOptions` then.
+* Whether sound and picture match when played has been checked by their
+  time stamps, not yet by eye and ear.
+
 ### Controls
 
 ```dart
@@ -207,6 +293,12 @@ converts the frames in software. What is different:
   taken as Motion JPEG, because webcams send YUYV of that size only slowly.
   Many webcams lower the rate in dim light; `v4l2-ctl -d /dev/videoN -c
   exposure_dynamic_framerate=0` turns that off.
+* **Start of a recording.** Some webcams (e.g. the Logitech C270) pause
+  their picture for one to three seconds right after they were started, or
+  when their microphone is switched on. The recording begins when the
+  picture is flowing again, so a video can be that much shorter than the
+  time between `startRecording()` and `stopRecording()`. Listening to
+  `frames` before recording keeps the camera running and avoids most of it.
 * **Controls.** Usually brightness, contrast, saturation and exposure
   time; see `CameraInfo.controls`. The others throw `unsupported`.
 * **No sensor modes, zoom, crop or exposure report.** `metadata` holds
@@ -214,8 +306,9 @@ converts the frames in software. What is different:
 
 The example apps open the webcam with `PICAM_DEMO_CAMERA=1`.
 
-Tested with a Microsoft LifeCam HD-3000 on a Raspberry Pi 4 (30 fps live
-picture and recording at 1280x720) and a Logitech C270 on a Raspberry Pi 3.
+Tested with a Microsoft LifeCam HD-3000 and a Logitech C270 on a Raspberry
+Pi 4 (30 fps live picture and recording at 1280x720, with sound), and the
+C270 without sound on a Raspberry Pi 3.
 
 ## 🍓 flutter-pi
 
@@ -293,14 +386,18 @@ They share [picam_demo_kit](example/picam_demo_kit).
 
 ## 🔬 Limitations
 
-* Video recording needs the H.264 hardware encoder of the Raspberry Pi 4 and
-  earlier models (`CameraInfo.hasH264Encoder`); it is limited to 1920x1080.
-  The Raspberry Pi 5 has no hardware encoder, so recording is not available
-  there yet. Photos and the frame stream do not depend on it.
+* Video recording needs an H.264 encoder (`CameraInfo.hasH264Encoder`): the
+  hardware encoder of the Raspberry Pi 4 and earlier models, limited to
+  1920x1080, or the software encoder, see
+  [Hardware and software encoder](#hardware-and-software-encoder). Photos
+  and the frame stream do not depend on it.
+* The Raspberry Pi 5 is untested: the package has only been run on a
+  Raspberry Pi 3 and 4.
 * A full resolution photo is not possible while recording.
 * USB webcams: see [USB webcams](#usb-webcams). A webcam needs a stable
   5 V supply; on an under-powered Pi it drops off the USB bus.
-* No audio, no EXIF data, no raw (DNG) capture.
+* Sound is Opus only, see [Videos with sound](#videos-with-sound).
+* No EXIF data, no raw (DNG) capture.
 * MP4 recordings are limited to about 13 hours.
 
 ## 📋 Tests
@@ -316,8 +413,9 @@ dart test -t hardware --concurrency=1
 skipped without one.
 
 `native/build/picam_cli` exercises the C ABI without Dart
-(`picam_cli info | still | frames | video`, `--camera N` for another camera
-than the first).
+(`picam_cli info | still | frames | video | mics`, `--camera N` for another
+camera than the first, `video --audio` for sound, `video --encoder soft` for
+the software encoder).
 
 ## License
 

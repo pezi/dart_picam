@@ -23,8 +23,10 @@
 #include <libcamera/libcamera.h>
 
 #include "h264_encoder.hpp"
+#include "soft_h264_encoder.hpp"
 #include "picam.h"
 #include "soft_frame.hpp"
+#include "audio.hpp"
 #include "video_sink.hpp"
 #include "yuv_convert.hpp"
 
@@ -178,7 +180,7 @@ private:
 
 	void onRequestCompleted(libcamera::Request *request);
 	void processThread();
-	void process(const std::shared_ptr<CompletedRequest> &cr);
+	void process(const std::shared_ptr<CompletedRequest> &cr, int64_t arrival_ns);
 	void requeue(libcamera::Request *request, uint64_t generation);
 	void updateMetadata(libcamera::Request *request);
 	void convertPreview(libcamera::Request *request, const std::shared_ptr<I420Buffer> &soft);
@@ -238,7 +240,7 @@ private:
 	uint64_t generation_ = 0;
 	std::mutex queue_mutex_;
 	std::condition_variable queue_cond_;
-	std::deque<libcamera::Request *> queue_;
+	std::deque<std::pair<libcamera::Request *, int64_t>> queue_; /* request, arrival time */
 	bool quit_ = false;
 	std::thread process_thread_;
 
@@ -275,14 +277,19 @@ private:
 
 	/* recording */
 	std::mutex record_mutex_; /* guards encoder_ against the process thread */
-	std::unique_ptr<H264Encoder> encoder_;
+	std::unique_ptr<VideoEncoder> encoder_;
+	int record_encoder_ = 0; /* PICAM_ENCODER_* of the last recording */
 	std::unique_ptr<VideoSink> sink_;
+	std::unique_ptr<AudioRecorder> audio_; /* guarded by record_mutex_ */
 	bool recording_ = false;
 	std::atomic<uint64_t> record_dropped_{ 0 };
 	std::atomic<uint64_t> record_frames_{ 0 };
 	std::atomic<int64_t> record_first_us_{ -1 };
 	std::atomic<int64_t> record_last_us_{ -1 };
 	int64_t record_base_ns_ = -1;
+	int64_t record_fresh_deadline_ns_ = 0; /* until then old frames are not recorded */
+	int64_t last_frame_arrival_ns_ = 0;    /* process thread only */
+	int flowing_frames_ = 0;               /* process thread only */
 	std::atomic<bool> record_failed_{ false };
 };
 

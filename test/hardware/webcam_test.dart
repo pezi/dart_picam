@@ -145,6 +145,102 @@ void main() {
       expect(mp4SampleCount(data), stats.frames);
     });
 
+    test('MP4 recording with the software encoder', () async {
+      if (!info.hasSoftwareH264Encoder) {
+        markTestSkipped('libpicam.so was built without OpenH264');
+        return;
+      }
+      final path = '${out.path}/webcam_software.mp4';
+      await camera.startRecording(path,
+          size: Resolution.vga,
+          options: const VideoOptions(encoder: VideoEncoder.software));
+      await Future<void>.delayed(const Duration(seconds: 3));
+      final stats = await camera.stopRecording();
+      expect(stats.encoder, VideoEncoder.software);
+      expect(stats.frames, greaterThan(12));
+      final data = File(path).readAsBytesSync();
+      expect(parseMp4(data).find('avc1'), isNotNull);
+      expect(mp4SampleCount(data), stats.frames);
+    });
+
+    test('MP4 recording with the sound of the built-in microphone', () async {
+      if (info.microphone == null) {
+        markTestSkipped('this webcam has no microphone');
+        return;
+      }
+      expect(Picam.microphones.map((m) => m.device), contains(info.microphone));
+      final path = '${out.path}/webcam_sound.mp4';
+      await camera.startRecording(path,
+          size: Resolution.hd,
+          options: const VideoOptions(audio: AudioOptions()));
+      await Future<void>.delayed(const Duration(seconds: 3));
+      final stats = await camera.stopRecording();
+      printOnFailure('$stats, sound ${stats.audioDuration}');
+      expect(stats.frames, greaterThan(12));
+      // both tracks begin together and end within a few frames of each other
+      expect((stats.audioDuration - stats.duration).inMilliseconds.abs(),
+          lessThan(300));
+      expect(stats.audioGaps, 0);
+      final data = File(path).readAsBytesSync();
+      final moov = parseMp4(data).find('moov')!;
+      expect(moov.children.where((b) => b.type == 'trak'), hasLength(2));
+      expect(moov.find('avc1'), isNotNull);
+      final opus = moov.find('Opus');
+      expect(opus, isNotNull);
+      expect(opus!.find('dOps'), isNotNull);
+    });
+
+    test('a microphone in use by another program fails at once', () async {
+      final microphone = info.microphone;
+      if (microphone == null) {
+        markTestSkipped('this webcam has no microphone');
+        return;
+      }
+      // arecord holds the device, as another recording program would
+      final other = await Process.start('arecord',
+          ['-q', '-D', microphone, '-f', 'S16_LE', '-r', '48000', '/dev/null']);
+      try {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final watch = Stopwatch()..start();
+        await expectLater(
+            camera.startRecording('${out.path}/busy.mp4',
+                options: const VideoOptions(audio: AudioOptions())),
+            throwsA(isA<PicamException>()
+                .having((e) => e.errorCode, 'errorCode', PicamErrorCode.io)
+                .having((e) => e.errorMsg, 'errorMsg', contains('in use'))));
+        expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+        expect(camera.isRecording, isFalse);
+      } finally {
+        other.kill();
+        await other.exitCode;
+      }
+      // and the camera is still usable, with sound, afterwards
+      final stats = await camera.recordVideo('${out.path}/after_busy.mp4',
+          duration: const Duration(seconds: 2),
+          options: const VideoOptions(audio: AudioOptions()));
+      expect(stats.audioDuration, greaterThan(const Duration(seconds: 1)));
+    });
+
+    test('sound needs an MP4 file and an existing microphone', () async {
+      if (info.microphone == null) {
+        markTestSkipped('this webcam has no microphone');
+        return;
+      }
+      await expectLater(
+          camera.startRecording('${out.path}/sound.h264',
+              options: const VideoOptions(audio: AudioOptions())),
+          throwsA(isA<PicamException>().having((e) => e.errorCode, 'errorCode',
+              PicamErrorCode.invalidArgument)));
+      await expectLater(
+          camera.startRecording('${out.path}/sound.mp4',
+              options: const VideoOptions(
+                  audio: AudioOptions(device: 'plughw:CARD=none'))),
+          throwsA(isA<PicamException>()
+              .having((e) => e.errorCode, 'errorCode', PicamErrorCode.io)));
+      expect(camera.isRecording, isFalse);
+      expect(File('${out.path}/sound.mp4').existsSync(), isFalse);
+    });
+
     test('brightness changes the picture', () async {
       final range = info.controls['Brightness'];
       final min = range?.min, max = range?.max;

@@ -158,6 +158,79 @@ void main() {
       expect(stats.fps, closeTo(30, 1e-9));
     });
 
+    test('RecordingStats.toString names the encoder and the sound', () {
+      const plain = RecordingStats(
+          path: 'v.mp4',
+          frames: 30,
+          bytes: 1000,
+          dropped: 0,
+          duration: Duration(seconds: 1));
+      expect(plain.toString(),
+          'RecordingStats(v.mp4, 30 frames, 1000 bytes, 0 dropped, 1.00 s, hardware encoder)');
+      const sound = RecordingStats(
+          path: 'v.mp4',
+          frames: 30,
+          bytes: 1000,
+          dropped: 0,
+          duration: Duration(seconds: 1),
+          audioDuration: Duration(milliseconds: 1020),
+          encoder: VideoEncoder.software);
+      expect(sound.toString(), endsWith('software encoder, sound 1.02 s)'));
+    });
+
+    test('PicamErrorCode.audio matches PICAM_ERR_AUDIO', () {
+      expect(PicamErrorCode.audio.value, -13);
+      expect(PicamErrorCode.fromValue(-13), PicamErrorCode.audio);
+    });
+
+    test('RecordingStats without sound', () {
+      const stats = RecordingStats(
+          path: 'v.mp4',
+          frames: 1,
+          bytes: 1,
+          dropped: 0,
+          duration: Duration.zero);
+      expect(stats.audioDuration, Duration.zero);
+      expect(stats.audioGaps, 0);
+    });
+
+    test('Microphone.fromJson', () {
+      final usb = Microphone.fromJson(const {
+        'device': 'plughw:CARD=HD3000,DEV=0',
+        'card': 'HD3000',
+        'name': 'Microsoft LifeCam HD-3000',
+        'usbId': '045e:0779',
+        'usbPort': '1.1',
+      });
+      expect(usb.device, 'plughw:CARD=HD3000,DEV=0');
+      expect(usb.usbId, '045e:0779');
+      expect(usb.usbPort, '1.1');
+      expect(usb.toString(),
+          'Microsoft LifeCam HD-3000 (plughw:CARD=HD3000,DEV=0)');
+      final other = Microphone.fromJson(const {
+        'device': 'plughw:CARD=Device,DEV=0',
+        'card': 'Device',
+        'name': 'Sound card',
+        'usbId': null,
+        'usbPort': null,
+      });
+      expect(other.usbId, isNull);
+    });
+
+    test('VideoEncoder matches PICAM_ENCODER_*', () {
+      expect(VideoEncoder.auto.index, 0);
+      expect(VideoEncoder.hardware.index, 1);
+      expect(VideoEncoder.software.index, 2);
+      expect(const VideoOptions().encoder, VideoEncoder.auto);
+    });
+
+    test('VideoOptions records no sound by default', () {
+      expect(const VideoOptions().audio, isNull);
+      const options = VideoOptions(audio: AudioOptions());
+      expect(options.audio!.device, isNull);
+      expect(options.audio!.stereo, isFalse);
+    });
+
     test('CameraConfig constructors', () {
       const video = CameraConfig.video(previewSize: Resolution.vga);
       expect(video.useCase, CameraUseCase.video);

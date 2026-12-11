@@ -5,6 +5,7 @@
 // The camera API.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:math' show Rectangle;
@@ -96,6 +97,11 @@ class _Request {
   int intraPeriod = 0;
   int profile = 0;
   bool inlineHeaders = false;
+  bool audio = false;
+  String audioDevice = '';
+  int audioBitrate = 0;
+  int audioChannels = 0;
+  int encoder = 0;
 }
 
 class _Response {
@@ -121,6 +127,9 @@ class _Response {
   int bytes = 0;
   int dropped = 0;
   int durationUs = 0;
+  int audioDurationUs = 0;
+  int audioGaps = 0;
+  int encoder = 0;
 }
 
 _Response _execute(_Request r) {
@@ -210,7 +219,16 @@ _Response _execute(_Request r) {
           ..bitrate = r.bitrate
           ..intraPeriod = r.intraPeriod
           ..profile = r.profile
-          ..inlineHeaders = r.inlineHeaders ? 1 : 0;
+          ..inlineHeaders = r.inlineHeaders ? 1 : 0
+          ..audio = r.audio ? 1 : 0
+          ..audioBitrate = r.audioBitrate
+          ..audioChannels = r.audioChannels
+          ..encoder = r.encoder;
+        // calloc zeroed the struct, so the name ends with a 0
+        final device = utf8.encode(r.audioDevice);
+        for (var i = 0; i < device.length; i++) {
+          opts.ref.audioDevice[i] = device[i];
+        }
         response.code = b.startRecording(h, path, opts);
       } finally {
         calloc.free(opts);
@@ -224,7 +242,10 @@ _Response _execute(_Request r) {
           ..frames = stats.ref.frames
           ..bytes = stats.ref.bytes
           ..dropped = stats.ref.dropped
-          ..durationUs = stats.ref.durationUs;
+          ..durationUs = stats.ref.durationUs
+          ..audioDurationUs = stats.ref.audioDurationUs
+          ..audioGaps = stats.ref.audioGaps
+          ..encoder = stats.ref.encoder;
       } finally {
         calloc.free(stats);
       }
@@ -641,10 +662,15 @@ class PiCamera {
   ///
   /// The extension selects the format: `.mp4` for MP4, anything else (by
   /// convention `.h264`) for a raw H.264 stream. Without [size] the video is
-  /// 1280 x 720; the maximum is 1920 x 1080. If [frames] is being listened
-  /// to, it keeps delivering frames during the recording.
+  /// 1280 x 720; the hardware encoder takes at most 1920 x 1080. If [frames]
+  /// is being listened to, it keeps delivering frames during the recording.
   ///
-  /// Needs the H.264 hardware encoder, see [CameraInfo.hasH264Encoder].
+  /// With [VideoOptions.audio] the sound of a microphone is recorded into the
+  /// MP4 file as well, see [AudioOptions].
+  ///
+  /// Needs an H.264 encoder, see [CameraInfo.hasH264Encoder]: the hardware
+  /// encoder of the Raspberry Pi 4 and earlier, or the software encoder
+  /// (Raspberry Pi 5), see [VideoOptions.encoder].
   Future<void> startRecording(
     String path, {
     Resolution? size,
@@ -656,6 +682,12 @@ class PiCamera {
         if (isRecording) {
           throw PicamException(
               PicamErrorCode.busy, 'a recording is already in progress');
+        }
+        final audio = options.audio;
+        final audioDevice = audio?.device ?? '';
+        if (utf8.encode(audioDevice).length >= picamAudioDeviceLength) {
+          throw PicamException(PicamErrorCode.invalidArgument,
+              'the name of the microphone is too long');
         }
         final active = _active;
         final running = isRunning;
@@ -698,7 +730,12 @@ class PiCamera {
             ..bitrate = options.bitrate
             ..intraPeriod = options.intraPeriod
             ..profile = options.profile.index
-            ..inlineHeaders = options.inlineHeaders);
+            ..inlineHeaders = options.inlineHeaders
+            ..audio = audio != null
+            ..audioDevice = audioDevice
+            ..audioBitrate = audio?.bitrate ?? 0
+            ..audioChannels = audio == null ? 0 : (audio.stereo ? 2 : 1)
+            ..encoder = options.encoder.index);
         } catch (_) {
           await _stopIfIdle();
           rethrow;
@@ -727,6 +764,11 @@ class PiCamera {
           bytes: r.bytes,
           dropped: r.dropped,
           duration: Duration(microseconds: r.durationUs),
+          audioDuration: Duration(microseconds: r.audioDurationUs),
+          audioGaps: r.audioGaps,
+          encoder: r.encoder == VideoEncoder.software.index
+              ? VideoEncoder.software
+              : VideoEncoder.hardware,
         );
       });
 
@@ -841,8 +883,13 @@ class PiCamera {
     if (event == picamEventFrame) {
       _deliverFrame();
     } else if (event == picamEventError) {
-      _errors.add(PicamException(PicamErrorCode.fromValue(arg),
-          'the recording failed; stop it for details'));
+      final code = PicamErrorCode.fromValue(arg);
+      _errors.add(PicamException(
+          code,
+          code == PicamErrorCode.audio
+              ? 'the microphone stopped delivering sound; the video goes on '
+                  'without it'
+              : 'the recording failed; stop it for details'));
     }
   }
 
