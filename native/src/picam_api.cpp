@@ -70,7 +70,7 @@ int32_t picam_abi_version(void)
 
 const char *picam_version(void)
 {
-	return "0.3.0";
+	return "0.3.1";
 }
 
 const char *picam_libcamera_version(void)
@@ -165,8 +165,9 @@ int32_t picam_open(int32_t index, picam_t **out)
 int32_t picam_close(picam_t *h)
 {
 	return guarded([&] {
-		int ret = Manager::instance().close(h);
-		return ret != PICAM_OK ? global_fail(ret, "invalid or closed camera handle") : ret;
+		std::string error;
+		int ret = Manager::instance().close(h, error);
+		return ret != PICAM_OK ? global_fail(ret, error) : ret;
 	});
 }
 

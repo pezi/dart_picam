@@ -144,12 +144,15 @@ std::string find_camera_microphone(const std::string &camera_id)
 	for (const AudioDevice &d : list_audio_devices()) {
 		if (d.usb_id != usb_id)
 			continue;
-		if (!port.empty() && d.usb_port == port)
-			return d.device;
+		if (!port.empty() && !d.usb_port.empty()) {
+			if (d.usb_port == port)
+				return d.device;
+			continue; /* the same model on another port: another camera's */
+		}
 		by_id = d.device;
 		same_id++;
 	}
-	/* without a matching port only when there is no doubt */
+	/* where a port is unknown, by the model, and only when there is no doubt */
 	return same_id == 1 ? by_id : "";
 }
 

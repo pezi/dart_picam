@@ -22,7 +22,9 @@ for why, which players read it and how to make an MP4 of it.
 ## 🏗️ Getting it running
 
 Tested on a Raspberry Pi 3 Model B+ with an IMX219 camera and a 1920x1080
-HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac.
+HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac;
+later also on a Raspberry Pi 4 Model B without a display and with two USB
+webcams, see the self test.
 The setup on the Pi is the one of
 [flutter_pi_camera](../flutter_pi_camera); OpenCV is not needed.
 
@@ -53,8 +55,10 @@ cd flutter_pi_stop_motion
 * The live picture has the shape of the photos, so the previous photo lies
   exactly on it. On a screen of another shape both are cropped the same
   way.
-* A photo takes 0.3 s on the Raspberry Pi 3; the live picture stays at
-  30 fps with the previous photo over it.
+* A photo takes 0.3 s on the Raspberry Pi 3 and 0.23 to 0.32 s on the
+  Raspberry Pi 4; the live picture stays at 30 fps with the previous photo
+  over it. A USB webcam is restarted for every photo: 1.3 s with a
+  Microsoft LifeCam HD-3000, 2.3 s with a Logitech C270.
 * Undo deletes the file of the photo. *New* does not delete anything: the
   photos of the old film stay in their directory.
 * Photos that were removed leave gaps in the file numbers; the film
@@ -89,14 +93,21 @@ SELFTEST: PASSED
 The film of a run was copied to a Mac, where ffprobe read it as Motion
 JPEG, 1280x720, five frames, and ffmpeg decoded it without errors.
 
+The test also passes on the Raspberry Pi 4, with the IMX219 camera and
+with each of the two webcams (`PICAM_DEMO_CAMERA=1`; their live picture
+has 15 fps). With `PICAM_DEMO_SELFTEST_TOUCH` its 14 taps came from a
+virtual touch screen through flutter-pi and arrived at their places, see
+[picam_demo_kit](../picam_demo_kit).
+
 ## What was not tested
 
-* A finger on a touch screen: none was connected.
+* A finger on a real touch screen: none was connected. The taps came from
+  the self test or from a virtual touch screen.
 * Whether the previous photo really lies pixel for pixel on the live
   picture: nothing was moved in front of the camera, and a still scene
   looks right either way.
 * Films of more than five photos, and scrolling a long film strip.
-* A Raspberry Pi 4 and other cameras.
+* Pi cameras other than the IMX219, and a Raspberry Pi 5.
 
 ## Files
 

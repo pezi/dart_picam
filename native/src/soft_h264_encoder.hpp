@@ -22,9 +22,17 @@ public:
 	SoftH264Encoder();
 	~SoftH264Encoder() override;
 
+	/*
+	 * `fn` is called once, from the encoder thread, when the encoder fails
+	 * during a recording. It then encodes nothing more: encodeFrame() returns
+	 * false. Set it before start().
+	 */
+	void onFailure(std::function<void()> fn);
+
 	bool start(const H264Params &params, OutputCallback output, std::string &error) override;
 	bool encodeFrame(const VideoFrame &frame, int64_t timestamp_us, std::shared_ptr<void> keepalive) override;
 	void stop() override;
+	uint64_t lostFrames() const override;
 
 private:
 	struct Impl;

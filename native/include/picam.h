@@ -105,7 +105,7 @@ enum {
 
 /* PICAM_ABI_VERSION the library was built with. */
 PICAM_API int32_t picam_abi_version(void);
-/* Version of libpicam, for example "0.3.0". */
+/* Version of libpicam, for example "0.3.1". */
 PICAM_API const char *picam_version(void);
 /* Version of the libcamera library in use. */
 PICAM_API const char *picam_libcamera_version(void);
@@ -143,6 +143,11 @@ PICAM_API void picam_shutdown(void);
 /* ---- lifecycle ---------------------------------------------------------- */
 
 PICAM_API int32_t picam_open(int32_t index, picam_t **out);
+/*
+ * Closes the camera. A recording in progress is finished first; if that
+ * fails, its error is returned (message: picam_global_last_error()) and the
+ * camera is closed all the same.
+ */
 PICAM_API int32_t picam_close(picam_t *h);
 /* Message of the last failed call on `h`, valid until the next call on the
  * calling thread. */
@@ -274,8 +279,9 @@ typedef struct {
 /*
  * Starts recording the main stream. The camera must be running a
  * PICAM_USE_VIDEO configuration; the hardware encoder takes no more than
- * 1920x1080. Without a hardware encoder (Raspberry Pi 5) the software encoder
- * is used, if the library was built with it. With `audio` set a
+ * the picture area of 1920x1080. Without a hardware encoder (Raspberry Pi 5),
+ * or for a larger video, the software encoder is used, if the library was
+ * built with it. With `audio` set a
  * microphone is recorded into the same MP4 file; it stays in step with the
  * picture by the time stamps of both.
  */

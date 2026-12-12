@@ -37,7 +37,9 @@ high sensitivity.
 ## 🏗️ Getting it running
 
 Tested on a Raspberry Pi 3 Model B+ with an IMX219 camera and a 1920x1080
-HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac.
+HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac;
+later also on a Raspberry Pi 4 Model B without a display and with two USB
+webcams, see the self test.
 The setup is the one of
 [flutter_pi_face_detection](../flutter_pi_face_detection): packages and a
 Dart SDK on the Pi for `libdartcv.so`.
@@ -107,6 +109,18 @@ SELFTEST: PASSED
 The second clip was copied to a Mac, where ffprobe read it as H.264,
 1280x720, 90 frames in 3.0 s, and ffmpeg decoded it without errors.
 
+The test also passes on the Raspberry Pi 4: motion detection takes 1.0 ms
+per frame there, the first recording began 98 ms after the motion and the
+second 31 ms; both clips were decoded on a Mac without errors. With
+`PICAM_DEMO_SELFTEST_TOUCH` its five taps came from a virtual touch screen
+through flutter-pi and arrived at their places, see
+[picam_demo_kit](../picam_demo_kit).
+
+With a USB webcam (`PICAM_DEMO_CAMERA=1`; a Logitech C270 and a Microsoft
+LifeCam HD-3000) the test passes too. Live picture and clips have the
+15 fps these webcams chose, and the first recording began 0.17 and 0.28 s
+after the motion.
+
 ## What was not tested
 
 * **A recording started by real motion.** In the test the camera looked at
@@ -114,8 +128,9 @@ The second clip was copied to a Mac, where ffprobe read it as H.264,
   known from the slideshow example, but the thresholds here are first
   guesses.
 * Hours of watching, many clips, the limit of 200 clips, a full disk.
-* A finger on a touch screen: none was connected.
-* A Raspberry Pi 4 and other cameras.
+* A finger on a real touch screen: none was connected. The taps came from
+  the self test or from a virtual touch screen.
+* Pi cameras other than the IMX219, and a Raspberry Pi 5.
 
 ## Files
 

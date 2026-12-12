@@ -173,10 +173,13 @@ print(camera.info.hasH264Encoder); // true when recording is possible
 final stats = await camera.recordVideo('video.mp4');
 print(stats.encoder); // VideoEncoder.hardware or VideoEncoder.software
 
-// force the software encoder, e.g. for a video larger than 1920x1080
+// force the software encoder
 await camera.startRecording('video.mp4',
     options: const VideoOptions(encoder: VideoEncoder.software));
 ```
+
+A video with more picture area than 1920x1080 (for example 1920x1440) is
+encoded in software as well, because the hardware encoder cannot take it.
 
 The software encoder produces the baseline profile and uses up to four
 processor cores. Frames it cannot keep up with are dropped and counted in
@@ -300,7 +303,10 @@ converts the frames in software. What is different:
   time between `startRecording()` and `stopRecording()`. Listening to
   `frames` before recording keeps the camera running and avoids most of it.
 * **Controls.** Usually brightness, contrast, saturation and exposure
-  time; see `CameraInfo.controls`. The others throw `unsupported`.
+  time; see `CameraInfo.controls`. The others throw `unsupported`. A webcam
+  keeps a setting when the program ends, until it is set again or the
+  camera is unplugged: a webcam left at `saturation = 0` is black and
+  white for the next program too.
 * **No sensor modes, zoom, crop or exposure report.** `metadata` holds
   little more than the time of the frame.
 
@@ -308,7 +314,10 @@ The example apps open the webcam with `PICAM_DEMO_CAMERA=1`.
 
 Tested with a Microsoft LifeCam HD-3000 and a Logitech C270 on a Raspberry
 Pi 4 (30 fps live picture and recording at 1280x720, with sound), and the
-C270 without sound on a Raspberry Pi 3.
+C270 without sound on a Raspberry Pi 3. The self tests of the example apps
+pass with both webcams on the Raspberry Pi 4, except where a webcam has
+less to offer: in the camera controls (no exposure report, colour gains or
+zoom) and in the time lapse with the C270 (2.6 s for a photo).
 
 ## 🍓 flutter-pi
 
@@ -365,6 +374,7 @@ by e-mail to an address typed on its own on-screen keyboard.
 | [flutter_pi_stop_motion](example/flutter_pi_stop_motion) | animation photo by photo, the previous one shining through the live picture |
 | [flutter_pi_motion_camera](example/flutter_pi_motion_camera) | records an H.264 clip when OpenCV sees motion |
 | [flutter_pi_scanner](example/flutter_pi_scanner) | OpenCV finds a page, straightens it and saves it |
+| [flutter_pi_code_reader](example/flutter_pi_code_reader) | reads QR codes and barcodes and says what they hold, in pure Dart with zxing_lib |
 
 They share [picam_demo_kit](example/picam_demo_kit).
 
@@ -394,6 +404,10 @@ They share [picam_demo_kit](example/picam_demo_kit).
 * The Raspberry Pi 5 is untested: the package has only been run on a
   Raspberry Pi 3 and 4.
 * A full resolution photo is not possible while recording.
+* `greyscale` (`saturation = 0`) is not perfectly grey with a Pi camera on
+  a Raspberry Pi 3 or 4: the image processor delivers both colour planes
+  as 127 instead of 128, which leaves green 3 of 255 above red and blue in
+  the frames.
 * USB webcams: see [USB webcams](#usb-webcams). A webcam needs a stable
   5 V supply; on an under-powered Pi it drops off the USB bus.
 * Sound is Opus only, see [Videos with sound](#videos-with-sound).

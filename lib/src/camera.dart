@@ -303,7 +303,7 @@ class PiCamera {
       if (code != picamOk) {
         throwGlobalError(code);
       }
-      return PiCamera._(out.value, _queryInfo(index));
+      return _opened(out.value, index);
     } finally {
       calloc.free(out);
     }
@@ -313,8 +313,18 @@ class PiCamera {
   static Future<PiCamera> openAsync([int index = 0]) async {
     final request = _Request(loadedLibraryPath, 0, _Op.open)..index = index;
     final response = await _run(request);
-    return PiCamera._(
-        Pointer<PicamHandle>.fromAddress(response.handle), _queryInfo(index));
+    return _opened(Pointer<PicamHandle>.fromAddress(response.handle), index);
+  }
+
+  /// The camera behind a new [handle]. When its description cannot be read
+  /// the handle is closed again, so the camera does not stay in use.
+  static PiCamera _opened(Pointer<PicamHandle> handle, int index) {
+    try {
+      return PiCamera._(handle, _queryInfo(index));
+    } catch (_) {
+      bindings.close(handle);
+      rethrow;
+    }
   }
 
   static CameraInfo _queryInfo(int index) {
@@ -345,10 +355,14 @@ class PiCamera {
   bool _vflip = false;
   bool _userStarted = false;
   String? _recordingPath;
+
+  /// Counts the recordings, so that [recordVideo] stops only its own.
+  int _recordingId = 0;
   Future<void> _queue = Future<void>.value();
 
   StreamController<CameraFrame>? _frames;
   NativeCallable<PicamEventCallback>? _callable;
+  bool _eventsOn = false;
   final Set<CameraFrame> _outstanding = {};
   final StreamController<PicamException> _errors = StreamController.broadcast();
 
@@ -382,7 +396,8 @@ class PiCamera {
   /// `null` before the first configuration.
   CameraConfig? get activeConfig => _active;
 
-  /// Asynchronous failures, e.g. a full disk while recording.
+  /// Failures during a recording, e.g. a full disk or a lost microphone.
+  /// They are reported whether or not [frames] is listened to.
   Stream<PicamException> get errors => _errors.stream;
 
   int get _state {
@@ -519,8 +534,13 @@ class PiCamera {
   Future<void> _start() => _run(_request(_Op.start));
 
   Future<void> _stop() async {
-    await _run(_request(_Op.stop));
-    _recordingPath = null;
+    try {
+      await _run(_request(_Op.stop));
+    } finally {
+      // stopping the camera ends a recording, also when finishing it failed
+      _recordingPath = null;
+      _syncEvents();
+    }
   }
 
   /// Stops a camera nobody needs any more, unless [start] asked for it.
@@ -676,6 +696,16 @@ class PiCamera {
     Resolution? size,
     double? fps,
     VideoOptions options = const VideoOptions(),
+  }) async {
+    await _startRecording(path, size: size, fps: fps, options: options);
+  }
+
+  /// Starts a recording and returns its number, see [_recordingId].
+  Future<int> _startRecording(
+    String path, {
+    required Resolution? size,
+    required double? fps,
+    required VideoOptions options,
   }) =>
       _synchronized(() async {
         _check();
@@ -713,16 +743,22 @@ class PiCamera {
           if (running) {
             await _stop();
           }
+          // what configure() chose for videos stays as it is
           await _configure(CameraConfig(
             useCase: CameraUseCase.video,
             size: videoSize,
             previewSize: previewSize,
+            sensorMode: isVideo ? active.sensorMode : null,
             fps: fps ?? (isVideo ? active.fps : null),
             hflip: _hflip,
             vflip: _vflip,
+            bufferCount: isVideo ? active.bufferCount : 0,
           ));
           await _start();
         }
+        // set first, so that a failure right at the start reaches [errors]
+        _recordingPath = path;
+        _syncEvents();
         try {
           await _run(_request(_Op.startRecording)
             ..path = path
@@ -737,25 +773,36 @@ class PiCamera {
             ..audioChannels = audio == null ? 0 : (audio.stereo ? 2 : 1)
             ..encoder = options.encoder.index);
         } catch (_) {
+          _recordingPath = null;
+          _syncEvents();
           await _stopIfIdle();
           rethrow;
         }
-        _recordingPath = path;
+        return ++_recordingId;
       });
 
   /// Stops the recording and finishes the file.
-  Future<RecordingStats> stopRecording() => _synchronized(() async {
+  Future<RecordingStats> stopRecording() => _stopRecording(null);
+
+  /// Stops the recording; with [id] only when it is still that one.
+  Future<RecordingStats> _stopRecording(int? id) => _synchronized(() async {
         _check();
-        if (!isRecording) {
+        final recording = isRecording;
+        if (id != null && (!recording || id != _recordingId)) {
+          throw PicamException(PicamErrorCode.state,
+              'the recording was stopped before its time was over');
+        }
+        if (!recording) {
           throw PicamException(
               PicamErrorCode.state, 'no recording is in progress');
         }
         final path = _recordingPath ?? '';
-        _recordingPath = null;
         _Response r;
         try {
           r = await _run(_request(_Op.stopRecording));
         } finally {
+          _recordingPath = null;
+          _syncEvents();
           await _stopIfIdle();
         }
         return RecordingStats(
@@ -773,6 +820,11 @@ class PiCamera {
       });
 
   /// Records a video of the given [duration]. See [startRecording].
+  ///
+  /// It stops only the recording it started. If that one was stopped
+  /// earlier, by [stopRecording] or [stop], the future completes with a
+  /// [PicamException] ([PicamErrorCode.state]) when the [duration] is over,
+  /// and a recording started in the meantime goes on.
   Future<RecordingStats> recordVideo(
     String path, {
     Duration duration = const Duration(seconds: 5),
@@ -780,9 +832,10 @@ class PiCamera {
     double? fps,
     VideoOptions options = const VideoOptions(),
   }) async {
-    await startRecording(path, size: size, fps: fps, options: options);
+    final id =
+        await _startRecording(path, size: size, fps: fps, options: options);
     await Future<void>.delayed(duration);
-    return stopRecording();
+    return _stopRecording(id);
   }
 
   // ---- frame stream --------------------------------------------------------
@@ -792,9 +845,12 @@ class PiCamera {
   ///
   /// Listening starts the camera if necessary, with a preview of [size]
   /// (640 x 480 by default) at [fps]; cancelling the subscription stops it
-  /// again, unless [start] was called or a recording is running. Only the
-  /// newest frame is delivered: frames that arrive while the listener is
-  /// busy are skipped and counted in [CameraFrame.dropped].
+  /// again, unless [start] was called or a recording is running. A camera
+  /// that is already running keeps its preview when that has the [size] and
+  /// [fps] asked for; otherwise it is restarted with them, which is not
+  /// possible during a recording. Only the newest frame is delivered: frames
+  /// that arrive while the listener is busy are skipped and counted in
+  /// [CameraFrame.dropped].
   ///
   /// Every frame must be released with [CameraFrame.release].
   ///
@@ -830,32 +886,37 @@ class PiCamera {
       final running = isRunning;
       final suitable = running &&
           active?.previewSize != null &&
-          (size == null || active!.previewSize == size);
+          (size == null || active!.previewSize == size) &&
+          (fps == null || active!.fps == fps);
       if (!suitable) {
         if (isRecording) {
           throw PicamException(
               PicamErrorCode.busy,
-              'the recording has no preview stream of that size; listen to frames() before '
-              'startRecording(), or configure a video with a previewSize');
+              'the recording has no preview stream of that size and frame '
+              'rate; listen to frames() before startRecording(), or '
+              'configure a video with a previewSize');
         }
+        // a running preview keeps its size when only the frame rate differs
+        final previewSize =
+            size ?? (running ? active?.previewSize : null) ?? Resolution.vga;
         if (running) {
           await _stop();
         }
         await _configure(CameraConfig(
           useCase: CameraUseCase.preview,
-          size: size ?? Resolution.vga,
+          size: previewSize,
           fps: fps,
           hflip: _hflip,
           vflip: _vflip,
         ));
         await _start();
       }
-      _callable ??= NativeCallable<PicamEventCallback>.listener(_onEvent);
-      bindings.setEventCallback(_handle, _callable!.nativeFunction, 0);
+      _syncEvents();
       _deliverFrame();
     }).catchError((Object error, StackTrace stack) {
       if (_frames == controller) {
         _frames = null;
+        _syncEvents();
         controller.addError(error, stack);
         controller.close();
       }
@@ -871,9 +932,40 @@ class PiCamera {
       if (_disposed) {
         return;
       }
-      bindings.setEventCallback(_handle, nullptr, 0);
+      _syncEvents();
       await _stopIfIdle();
     });
+  }
+
+  /// Installs the native event callback while it is needed and removes it
+  /// otherwise. It is needed for the frames of a listener, and for the
+  /// failures of a recording, which [errors] reports without a listener too.
+  void _syncEvents() {
+    if (_disposed) {
+      return;
+    }
+    if (_frames == null && _recordingPath == null) {
+      if (_eventsOn) {
+        bindings.setEventCallback(_handle, nullptr, 0);
+        _eventsOn = false;
+      }
+      return;
+    }
+    var callable = _callable;
+    if (callable == null) {
+      callable = NativeCallable<PicamEventCallback>.listener(_onEvent);
+      // a recording alone does not keep the program running
+      callable.keepIsolateAlive = false;
+      _callable = callable;
+    }
+    if (_frames != null) {
+      // a frame listener does, from the first one until dispose()
+      callable.keepIsolateAlive = true;
+    }
+    if (!_eventsOn) {
+      bindings.setEventCallback(_handle, callable.nativeFunction, 0);
+      _eventsOn = true;
+    }
   }
 
   void _onEvent(int userData, int event, int arg) {
@@ -1125,7 +1217,9 @@ class PiCamera {
 
   // ---- disposal ------------------------------------------------------------
 
-  /// Stops the camera and releases it. A recording in progress is finished.
+  /// Stops the camera and releases it. A recording in progress is finished;
+  /// if that fails, the camera is released all the same and the future
+  /// completes with the error.
   ///
   /// Frames that were not released become invalid.
   Future<void> dispose() => _synchronized(() async {
@@ -1139,6 +1233,7 @@ class PiCamera {
         }
         // returns only when no native callback is in flight any more
         bindings.setEventCallback(_handle, nullptr, 0);
+        _eventsOn = false;
         _disposed = true;
         try {
           await _run(_request(_Op.close));

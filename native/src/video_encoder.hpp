@@ -58,6 +58,11 @@ public:
 	virtual bool encodeFrame(const VideoFrame &frame, int64_t timestamp_us, std::shared_ptr<void> keepalive) = 0;
 	/* Encodes the frames still queued, then stops. */
 	virtual void stop() = 0;
+	/*
+	 * Frames that were queued and still are not in the video, because the
+	 * encoder left them out or failed. Complete after stop().
+	 */
+	virtual uint64_t lostFrames() const { return 0; }
 };
 
 } /* namespace picam */

@@ -303,26 +303,29 @@ void yuyv_to_i420(const uint8_t *src, uint32_t src_stride, I420Buffer &dst, bool
 		return;
 
 	/* video levels (16..235, 16..240) to the full range the rest expects */
-	static uint8_t luma[256], chroma[256];
-	static bool tables = false;
-	if (!tables) {
-		for (int i = 0; i < 256; i++) {
-			luma[i] = static_cast<uint8_t>(std::clamp(((i - 16) * 255 + 109) / 219, 0, 255));
-			chroma[i] = static_cast<uint8_t>(std::clamp(((i - 128) * 255) / 224 + 128, 0, 255));
+	struct Levels {
+		uint8_t luma[256], chroma[256];
+		Levels()
+		{
+			for (int i = 0; i < 256; i++) {
+				luma[i] = static_cast<uint8_t>(std::clamp(((i - 16) * 255 + 109) / 219, 0, 255));
+				chroma[i] = static_cast<uint8_t>(std::clamp(((i - 128) * 255) / 224 + 128, 0, 255));
+			}
 		}
-		tables = true;
-	}
+	};
+	/* filled once, also when two cameras deliver their first frame together */
+	static const Levels levels;
 	for (uint32_t row = 0; row < height; row++) {
 		uint8_t *p = dst.y() + static_cast<size_t>(row) * dst.stride;
 		for (uint32_t x = 0; x < width; x++)
-			p[x] = luma[p[x]];
+			p[x] = levels.luma[p[x]];
 	}
 	for (uint32_t row = 0; row < (height + 1) / 2; row++) {
 		uint8_t *pu = dst.u() + static_cast<size_t>(row) * cs;
 		uint8_t *pv = dst.v() + static_cast<size_t>(row) * cs;
 		for (uint32_t x = 0; x < (width + 1) / 2; x++) {
-			pu[x] = chroma[pu[x]];
-			pv[x] = chroma[pv[x]];
+			pu[x] = levels.chroma[pu[x]];
+			pv[x] = levels.chroma[pv[x]];
 		}
 	}
 }

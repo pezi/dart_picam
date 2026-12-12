@@ -115,12 +115,18 @@ Raspberry Pi 3 Model B+, IMX219 camera, 1920x1080 HDMI display, Flutter
 
 The camera picture stays at 30 fps in all cases.
 
+On a Raspberry Pi 4 Model B the self test passes as well. No display was
+attached there, and the dummy display of flutter-pi does not wait for a
+screen: drawing took 1.6 ms for a photo and 2.5 to 4.6 ms in the
+transition at full resolution, which says how long the Pi 4 needs, not how
+many frames a screen would show.
+
 ### What was not tested
 
 * Swipes of a real hand. The self test checks the OpenCV part with
   synthetic frames of a moving disc and the swipe logic with unit tests;
   the distance and area thresholds are first guesses.
-* A Raspberry Pi 4.
+* A Raspberry Pi 4 with a screen.
 * The look on the physical screen: only screenshots taken by the app
   itself were seen.
 

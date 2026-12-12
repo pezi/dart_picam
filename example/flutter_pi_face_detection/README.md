@@ -75,7 +75,8 @@ Each step can be done by hand:
 
 1. **Model.** `tool/fetch_model.sh` downloads the YuNet face detection
    model (230 KB, MIT license, from the
-   [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet))
+   [OpenCV Zoo](https://huggingface.co/opencv/face_detection_yunet) on
+   Hugging Face)
    into `assets/`. It is an asset of the app and not part of this repository.
 2. **App.** `flutter pub get`, then
    `flutterpi_tool build --arch=arm64 --cpu=pi4 --release` (or `pi3`). The

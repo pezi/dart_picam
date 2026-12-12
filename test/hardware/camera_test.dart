@@ -58,6 +58,21 @@ void main() {
           throwsA(isA<PicamException>().having(
               (e) => e.errorCode, 'errorCode', PicamErrorCode.noCamera)));
     });
+
+    test('a camera from before Picam.reset() cannot touch a later one',
+        () async {
+      final old = PiCamera.open();
+      Picam.reset();
+      final camera = PiCamera.open();
+      try {
+        // the handle of `old` is gone and must not stand for the new camera
+        await expectLater(old.dispose(), throwsA(isA<PicamException>()));
+        final data = await camera.capturePhoto(size: Resolution.vga);
+        expect(jpegSize(data), Resolution.vga);
+      } finally {
+        await camera.dispose();
+      }
+    });
   });
 
   group('camera', () {
@@ -186,13 +201,14 @@ void main() {
       expect(stats.path, path);
       expect(stats.frames, inInclusiveRange(70, 100));
       expect(stats.dropped, lessThan(5));
-      final types = nalTypes(File(path).readAsBytesSync());
+      final data = File(path).readAsBytesSync();
+      final types = nalTypes(data);
       expect(types.first, 7, reason: 'the stream starts with an SPS');
       expect(types, contains(8));
       expect(types.where((t) => t == 5).length, greaterThanOrEqualTo(3),
           reason: 'one key frame per second');
-      expect(types.where((t) => t == 5 || t == 1).length,
-          inInclusiveRange(70, 100));
+      // pictures, not slices: the software encoder writes several per picture
+      expect(h264FrameCount(data), inInclusiveRange(70, 100));
       expect(camera.isRecording, isFalse);
       expect(camera.isRunning, isFalse);
     });
@@ -230,11 +246,13 @@ void main() {
           size: Resolution.vga,
           options: const VideoOptions(encoder: VideoEncoder.software));
       expect(stats.encoder, VideoEncoder.software);
-      final types = nalTypes(File(path).readAsBytesSync());
+      final data = File(path).readAsBytesSync();
+      final types = nalTypes(data);
       expect(types.first, 7, reason: 'the stream starts with an SPS');
       expect(types, contains(8));
       expect(types.where((t) => t == 5), isNotEmpty);
       expect(types.where((t) => t == 1), isNotEmpty);
+      expect(h264FrameCount(data), stats.frames);
     });
 
     test('the hardware encoder is used when there is one', () async {
@@ -274,6 +292,98 @@ void main() {
         expect(root.find(box), isNotNull, reason: 'box $box');
       }
       expect(mp4SampleCount(data), inInclusiveRange(70, 100));
+    });
+
+    test('a write failure reaches errors without a frame listener', () async {
+      final error = camera.errors.first;
+      // a device that takes no data: writing the video fails
+      await camera.startRecording('/dev/full');
+      final e = await error.timeout(const Duration(seconds: 10));
+      expect(e.errorCode, PicamErrorCode.io);
+      await expectLater(
+          camera.stopRecording(),
+          throwsA(isA<PicamException>()
+              .having((e) => e.errorCode, 'errorCode', PicamErrorCode.io)));
+      expect(camera.isRecording, isFalse);
+    });
+
+    test('dispose reports a recording that could not be finished', () async {
+      await camera.startRecording('/dev/full');
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await expectLater(
+          camera.dispose(),
+          throwsA(isA<PicamException>()
+              .having((e) => e.errorCode, 'errorCode', PicamErrorCode.io)));
+      expect(camera.isDisposed, isTrue);
+      // released all the same
+      camera = PiCamera.open();
+    });
+
+    test('recordVideo stops only its own recording', () async {
+      final first = camera.recordVideo('${out.path}/first.mp4',
+          duration: const Duration(seconds: 3));
+      final firstFails = expectLater(
+          first,
+          throwsA(isA<PicamException>()
+              .having((e) => e.errorCode, 'errorCode', PicamErrorCode.state)));
+      while (!camera.isRecording) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final early = await camera.stopRecording();
+      expect(early.path, '${out.path}/first.mp4');
+      await camera.startRecording('${out.path}/second.mp4');
+      // the three seconds of the first recording end during the second
+      await firstFails;
+      expect(camera.isRecording, isTrue, reason: 'the second one goes on');
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final second = await camera.stopRecording();
+      expect(second.path, '${out.path}/second.mp4');
+      expect(second.frames, greaterThan(40));
+    });
+
+    test('startRecording keeps the sensor mode and buffers of configure()',
+        () async {
+      // the mode with the most pixels: on most sensors too slow for 30 fps,
+      // which shows in the video
+      final mode = camera.info.modes!.reduce((a, b) =>
+          a.size.width * a.size.height >= b.size.width * b.size.height ? a : b);
+      final selection = SensorModeSelection(mode.size, bitDepth: mode.bitDepth);
+      await camera.configure(CameraConfig(
+          useCase: CameraUseCase.video,
+          size: Resolution.hd,
+          sensorMode: selection,
+          bufferCount: 8));
+      final stats = await camera.recordVideo('${out.path}/sensor_mode.mp4',
+          duration: const Duration(seconds: 3));
+      final active = camera.activeConfig!;
+      expect(active.sensorMode!.size, mode.size);
+      expect(active.bufferCount, 8);
+      final maxFps = mode.maxFps;
+      if (maxFps != null && maxFps < 25) {
+        expect(stats.frames, lessThan(maxFps * 3 + 8),
+            reason: 'the sensor mode limits the frame rate');
+      }
+    });
+
+    test('frames(fps:) changes the frame rate of a running camera', () async {
+      await camera.start();
+      expect(camera.activeConfig!.fps, 30);
+      var count = 0;
+      final subscription = camera.frames(fps: 10).listen((frame) {
+        count++;
+        frame.release();
+      });
+      // the camera restarts with the new rate
+      await Future<void>.delayed(const Duration(seconds: 1));
+      count = 0;
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(count, inInclusiveRange(25, 35));
+      expect(camera.activeConfig!.fps, 10);
+      expect(camera.activeConfig!.previewSize, Resolution.vga);
+      await subscription.cancel();
+      expect(camera.isRunning, isTrue, reason: 'start() was called');
+      await camera.stop();
     });
 
     test('photo sequence', () async {

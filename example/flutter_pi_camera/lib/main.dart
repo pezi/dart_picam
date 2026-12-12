@@ -152,10 +152,16 @@ class _CameraPageState extends State<CameraPage> {
   Future<void> _toggleRecording() =>
       _run(_recording ? 'Stopping ...' : 'Starting ...', (camera) async {
         if (_recording) {
-          final stats = await camera.stopRecording();
-          setState(() => _recording = false);
-          return 'Saved ${stats.path} (${stats.frames} frames, '
-              '${(stats.bytes / 1e6).toStringAsFixed(1)} MB)';
+          try {
+            final stats = await camera.stopRecording();
+            return 'Saved ${stats.path} (${stats.frames} frames, '
+                '${(stats.bytes / 1e6).toStringAsFixed(1)} MB)';
+          } finally {
+            // the recording has ended, also when its file could not be finished
+            if (mounted) {
+              setState(() => _recording = camera.isRecording);
+            }
+          }
         }
         await camera.startRecording(_fileName('mp4'));
         setState(() => _recording = true);

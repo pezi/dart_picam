@@ -13,4 +13,5 @@ analyzer:
     - example/flutter_pi_stop_motion/**
     - example/flutter_pi_motion_camera/**
     - example/flutter_pi_scanner/**
+    - example/flutter_pi_code_reader/**
     - native/build/**

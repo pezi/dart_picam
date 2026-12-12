@@ -87,6 +87,9 @@ class TimelapsePageState extends State<TimelapsePage> {
   String? filmPath;
   String? message;
   bool _stop = false;
+
+  /// Ends the wait for the next photo.
+  Completer<void>? _wake;
   bool exporting = false;
   final Stopwatch _clock = Stopwatch();
   Timer? _ticker;
@@ -101,7 +104,7 @@ class TimelapsePageState extends State<TimelapsePage> {
 
   @override
   void dispose() {
-    _stop = true;
+    stop();
     _ticker?.cancel();
     picture.dispose();
     super.dispose();
@@ -142,7 +145,16 @@ class TimelapsePageState extends State<TimelapsePage> {
         // by the clock, not by pauses: a slow photo does not shift the rest
         final wait = i * interval * 1000 - _clock.elapsedMilliseconds;
         if (wait > 0) {
-          await Future<void>.delayed(Duration(milliseconds: wait));
+          // until the next photo is due, or stop() ends the wait
+          final wake = _wake = Completer<void>();
+          final timer = Timer(Duration(milliseconds: wait), () {
+            if (!wake.isCompleted) {
+              wake.complete();
+            }
+          });
+          await wake.future;
+          timer.cancel();
+          _wake = null;
           if (_stop || !mounted) {
             break;
           }
@@ -176,8 +188,15 @@ class TimelapsePageState extends State<TimelapsePage> {
     }
   }
 
-  /// Ends the recording after the photo that is being taken.
-  void stop() => _stop = true;
+  /// Ends the recording: after the photo that is being taken, or at once
+  /// when the next one is only waited for.
+  void stop() {
+    _stop = true;
+    final wake = _wake;
+    if (wake != null && !wake.isCompleted) {
+      wake.complete();
+    }
+  }
 
   Future<void> _export(String path) async {
     setState(() => exporting = true);

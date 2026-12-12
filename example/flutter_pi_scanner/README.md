@@ -43,7 +43,9 @@ that is completely in the picture.
 ## 🏗️ Getting it running
 
 Tested on a Raspberry Pi 3 Model B+ with an IMX219 camera and a 1920x1080
-HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac.
+HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac;
+later also on a Raspberry Pi 4 Model B without a display and with two USB
+webcams, see the self test.
 The setup is the one of
 [flutter_pi_face_detection](../flutter_pi_face_detection): packages and a
 Dart SDK on the Pi for `libdartcv.so`.
@@ -70,15 +72,15 @@ cd flutter_pi_scanner
 | `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_DIR` | where the scans are saved | `~/scans` |
 
-## 🔬 Measured on a Raspberry Pi 3 Model B+
+## 🔬 Measured
 
-| | |
-|---|---|
-| Live picture (640x480) | 30 fps |
-| Looking for the page in a frame (every third frame) | 5 ms |
-| Photo of 3280x2464 | 1.1 s |
-| Scan of that photo without a page (decode, search, JPEG) | 0.8 s |
-| Scan of a 1600x1200 photo with a page (decode, search, straighten, JPEG) | 0.2 s |
+| | Raspberry Pi 3 Model B+ | Raspberry Pi 4 Model B |
+|---|---|---|
+| Live picture (640x480) | 30 fps | 30 fps |
+| Looking for the page in a frame (every third frame) | 5 ms | 4 ms |
+| Photo of 3280x2464 | 1.1 s | 0.5 s |
+| Scan of that photo without a page (decode, search, JPEG) | 0.8 s | 0.4 s |
+| Scan of a 1600x1200 photo with a page (decode, search, straighten, JPEG) | 0.2 s | 0.08 s |
 
 ## Self test
 
@@ -107,6 +109,13 @@ SELFTEST: ok: the live picture runs again
 SELFTEST: PASSED
 ```
 
+The test also passes on the Raspberry Pi 4, with the IMX219 camera and
+with two USB webcams (`PICAM_DEMO_CAMERA=1`): a Logitech C270 takes its
+photo of 1280x960 in 2.3 s, a Microsoft LifeCam HD-3000 one of 1280x800 in
+1.7 s. With `PICAM_DEMO_SELFTEST_TOUCH` the five taps of the test came from
+a virtual touch screen through flutter-pi and arrived at their places, see
+[picam_demo_kit](../picam_demo_kit).
+
 ## What was not tested
 
 * **A real page.** Everything about finding a page was tested with the
@@ -118,8 +127,9 @@ SELFTEST: PASSED
 * Whether text in a scan is readable: at 3280x2464 an A4 page that fills
   the picture has about 280 pixels per inch; the IMX219 has a fixed focus
   and is not sharp at short distances.
-* A finger on a touch screen: none was connected.
-* A Raspberry Pi 4 and other cameras.
+* A finger on a real touch screen: none was connected. The taps came from
+  the self test or from a virtual touch screen.
+* Pi cameras other than the IMX219, and a Raspberry Pi 5.
 
 ## Files
 

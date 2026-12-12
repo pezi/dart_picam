@@ -59,6 +59,25 @@ List<int> nalTypes(Uint8List data) {
   return types;
 }
 
+/// Number of pictures in an H.264 Annex-B stream.
+///
+/// An encoder may write one picture as several slices, each a NAL unit of
+/// type 1 or 5. Only the first slice of a picture is counted: the one that
+/// begins with macroblock 0, which is written as a single 1 bit.
+int h264FrameCount(Uint8List data) {
+  var count = 0;
+  for (var i = 0; i + 4 < data.length; i++) {
+    if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+      final type = data[i + 3] & 0x1F;
+      if ((type == 1 || type == 5) && (data[i + 4] & 0x80) != 0) {
+        count++;
+      }
+      i += 2;
+    }
+  }
+  return count;
+}
+
 /// A box of an MP4 file.
 class Mp4Box {
   Mp4Box(this.type, this.offset, this.size, this.headerSize);

@@ -20,6 +20,12 @@ import 'env.dart';
 ///
 /// An app starts it when `PICAM_DEMO_SELFTEST` holds the path for the
 /// screenshots, see [SelfTest.start].
+///
+/// With `PICAM_DEMO_SELFTEST_TOUCH=20` the test does not send the touch
+/// events itself. It says where to tap and waits up to 20 seconds for the
+/// touch screen, so that the events take the way of a finger: through the
+/// kernel, flutter-pi and the Flutter engine. `tool/virtual_touch.py` is a
+/// touch screen that reads the log and taps.
 class SelfTest {
   SelfTest(this.screenshotPath, this.boundary) {
     SchedulerBinding.instance.addPersistentFrameCallback((_) => frames++);
@@ -63,6 +69,10 @@ class SelfTest {
   /// Frames drawn by Flutter; set it to 0 to count from there.
   int frames = 0;
   int _pointer = 100;
+
+  /// How long [tap] waits for a finger on the touch screen; 0 if the test
+  /// sends the touch events itself.
+  final int touchSeconds = demoInt('SELFTEST_TOUCH', 0, max: 600);
 
   void log(String message) => stdout.writeln('SELFTEST: $message');
 
@@ -118,6 +128,11 @@ class SelfTest {
     }
     final rect = rectOf(key);
     final position = rect.topLeft + Offset(rect.width * fx, rect.height * fy);
+    if (touchSeconds > 0) {
+      await _waitForFinger(key, position);
+      await pause(after);
+      return;
+    }
     final id = _pointer++;
     GestureBinding.instance.handlePointerEvent(
       PointerDownEvent(
@@ -135,6 +150,38 @@ class SelfTest {
       ),
     );
     await pause(after);
+  }
+
+  /// Says where to tap, in pixels of the screen as a touch screen reports
+  /// them, and waits until a finger was down and is up again.
+  Future<void> _waitForFinger(String key, Offset position) async {
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    final ratio = view.devicePixelRatio;
+    final up = Completer<Offset>();
+    void route(PointerEvent event) {
+      if (event is PointerUpEvent && !up.isCompleted) {
+        up.complete(event.position);
+      }
+    }
+
+    GestureBinding.instance.pointerRouter.addGlobalRoute(route);
+    log(
+      'touch: tap "$key" now, at ${(position.dx * ratio).round()},'
+      '${(position.dy * ratio).round()} of '
+      '${view.physicalSize.width.round()}x'
+      '${view.physicalSize.height.round()}; waiting $touchSeconds seconds',
+    );
+    try {
+      final where = await up.future.timeout(Duration(seconds: touchSeconds));
+      log(
+        'touch: a finger was at ${(where.dx * ratio).round()},'
+        '${(where.dy * ratio).round()}',
+      );
+    } on TimeoutException {
+      check(false, 'touch: a finger on "$key" within $touchSeconds seconds');
+    } finally {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(route);
+    }
   }
 
   /// Waits until [condition] holds; throws after [seconds].

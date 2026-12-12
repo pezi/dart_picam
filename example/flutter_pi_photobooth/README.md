@@ -24,7 +24,11 @@ was looked at in 800x480 and 1920x1080.
 
 Tested on a Raspberry Pi 3 Model B+ with an IMX219 camera, Raspberry Pi OS
 based on Debian 13 (64-bit) and an HDMI display, built with Flutter 3.50.2
-and flutterpi_tool 0.14.0 on a Mac.
+and flutterpi_tool 0.14.0 on a Mac; later also on a Raspberry Pi 4 Model B
+without a display. There the self test passed with two USB webcams too
+(`PICAM_DEMO_CAMERA=1`): their photos are 1280x720 and take 1.3 s
+(Microsoft LifeCam HD-3000) or 2 s (Logitech C270), so a sheet of four is
+ready after 17 or 21 s.
 
 The setup is the one of
 [flutter_pi_face_detection](../flutter_pi_face_detection): packages and a
@@ -153,32 +157,35 @@ picture is cropped at the sides.
   see the troubleshooting of
   [flutter_pi_slideshow](../flutter_pi_slideshow#troubleshooting).
 
-## 🔬 Measured on a Raspberry Pi 3 Model B+
+## 🔬 Measured
 
-On a 1920x1080 HDMI display, IMX219 camera, photos of 1920x1080:
+IMX219 camera, photos of 1920x1080. The Raspberry Pi 3 had a 1920x1080
+HDMI display, the Raspberry Pi 4 none (`--dummy-display` of flutter-pi):
 
-| | |
-|---|---|
-| Live picture (640x360) with the five small ones | 30 fps |
-| The camera takes a photo, live picture running | 0.4 s (0.8 s once) |
-| Look and JPEG for one photo | 0.2 s |
-| Looks, sheet and JPEG for four photos | 0.7 s |
-| From the shutter button to the review, one photo | 4.8 s, 3 s of it countdown |
-| The same for four photos | 13.8 s |
-| Sending a 410 KB photo to a mail server on the Pi itself | 2.8 s |
-| Memory in use on the Pi while the app runs | about 400 MB of 904 MB |
+| | Raspberry Pi 3 Model B+ | Raspberry Pi 4 Model B |
+|---|---|---|
+| Live picture (640x360) with the five small ones | 30 fps | 30 fps |
+| The camera takes a photo, live picture running | 0.4 s (0.8 s once) | 0.25 to 0.35 s |
+| Look and JPEG for one photo | 0.2 s | 0.1 s |
+| Looks, sheet and JPEG for four photos | 0.7 s | 0.3 s |
+| From the shutter button to the review, one photo | 4.8 s, 3 s of it countdown | 4.1 s |
+| The same for four photos | 13.8 s | 13.0 s |
+| Sending a photo to a mail server on the Pi itself | 2.8 s (410 KB) | 1.3 s (330 KB) |
+| Memory in use on the Pi while the app runs | about 400 MB of 904 MB | not measured |
 
 ## What was not tested
 
-* **A finger on a touch screen.** No touch screen was connected. The self
-  test below sends touch events through Flutter's normal hit test, which
-  shows that the buttons and keys react at their places, but not how the
-  booth feels, nor that flutter-pi delivers the events of a particular
-  touch screen.
+* **A finger on a real touch screen.** None was connected. The self test
+  below sends its touch events through Flutter's normal hit test. On the
+  Raspberry Pi 4 its 35 taps, the typed address among them, also came from
+  a virtual touch screen (`PICAM_DEMO_SELFTEST_TOUCH`, see
+  [picam_demo_kit](../picam_demo_kit)): flutter-pi delivers the events of
+  a touch screen to the buttons and keys. How the booth feels, and how a
+  particular panel behaves, is not known from that.
 * **A real mail.** The mail went to the included test server, where the
   attachment was compared with the saved photo. No mail was sent to a real
   provider, so login, STARTTLS and delivery are untested here.
-* **A Raspberry Pi 4** and other cameras.
+* Pi cameras other than the IMX219, and a Raspberry Pi 5.
 * The failed-mail screen was not looked at on the Pi; the failures behind
   it are covered by the unit tests.
 

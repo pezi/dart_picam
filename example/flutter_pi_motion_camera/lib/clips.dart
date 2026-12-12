@@ -44,8 +44,15 @@ class Clip {
     }
   }
 
+  /// The names this app gives its videos: `clip_20261208_142752.mp4`.
+  static final RegExp _videoName = RegExp(r'^clip_\d{8}_\d{6}\.mp4$');
+
   /// The clips in [directory], newest first. Videos without a `.json` file
   /// (a recording that was cut off) are listed with what the file says.
+  ///
+  /// Only videos with the names of this app are clips. The oldest clips are
+  /// deleted, so a video of another origin in the directory must never
+  /// become one.
   static List<Clip> load(String directory) {
     final dir = Directory(directory);
     if (!dir.existsSync()) {
@@ -53,7 +60,7 @@ class Clip {
     }
     final clips = <Clip>[];
     for (final file in dir.listSync().whereType<File>()) {
-      if (!file.path.endsWith('.mp4')) {
+      if (!_videoName.hasMatch(file.uri.pathSegments.last)) {
         continue;
       }
       final base = file.path.substring(0, file.path.length - 4);

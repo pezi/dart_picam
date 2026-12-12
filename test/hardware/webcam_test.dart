@@ -214,9 +214,10 @@ void main() {
         other.kill();
         await other.exitCode;
       }
-      // and the camera is still usable, with sound, afterwards
+      // and the camera is still usable, with sound, afterwards; long enough
+      // for a webcam whose picture starts two seconds late (Logitech C270)
       final stats = await camera.recordVideo('${out.path}/after_busy.mp4',
-          duration: const Duration(seconds: 2),
+          duration: const Duration(seconds: 5),
           options: const VideoOptions(audio: AudioOptions()));
       expect(stats.audioDuration, greaterThan(const Duration(seconds: 1)));
     });

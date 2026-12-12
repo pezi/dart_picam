@@ -26,6 +26,11 @@ import 'screens/email_screen.dart';
 ///
 /// Screenshots are saved as [screenshotPath] with a suffix per screen. The
 /// process exits with 0 when everything worked.
+///
+/// With `PICAM_DEMO_SELFTEST_TOUCH=20` the test does not send the touch
+/// events itself: it says where to tap and waits up to 20 seconds for the
+/// touch screen, as the self tests of picam_demo_kit do (see
+/// `tool/virtual_touch.py` there).
 Future<void> runSelfTest(
   BoothPageState page,
   PiCamera camera,
@@ -39,6 +44,10 @@ Future<void> runSelfTest(
   }
 
   var pointer = 100;
+  final touchSeconds =
+      (int.tryParse(Platform.environment['PICAM_DEMO_SELFTEST_TOUCH'] ?? '') ??
+              0)
+          .clamp(0, 600);
   Element? find(String key) {
     Element? found;
     void visit(Element element) {
@@ -66,6 +75,38 @@ Future<void> runSelfTest(
       throw StateError('nothing with the key "$key" is on the screen');
     }
     final position = box.localToGlobal(box.size.center(Offset.zero));
+    if (touchSeconds > 0) {
+      // in pixels of the screen, as a touch screen reports a finger
+      final view = WidgetsBinding.instance.platformDispatcher.views.first;
+      final ratio = view.devicePixelRatio;
+      final up = Completer<Offset>();
+      void route(PointerEvent event) {
+        if (event is PointerUpEvent && !up.isCompleted) {
+          up.complete(event.position);
+        }
+      }
+
+      GestureBinding.instance.pointerRouter.addGlobalRoute(route);
+      log(
+        'touch: tap "$key" now, at ${(position.dx * ratio).round()},'
+        '${(position.dy * ratio).round()} of '
+        '${view.physicalSize.width.round()}x'
+        '${view.physicalSize.height.round()}; waiting $touchSeconds seconds',
+      );
+      try {
+        final where = await up.future.timeout(Duration(seconds: touchSeconds));
+        log(
+          'touch: a finger was at ${(where.dx * ratio).round()},'
+          '${(where.dy * ratio).round()}',
+        );
+      } on TimeoutException {
+        check(false, 'touch: a finger on "$key" within $touchSeconds seconds');
+      } finally {
+        GestureBinding.instance.pointerRouter.removeGlobalRoute(route);
+      }
+      await pause(after);
+      return;
+    }
     final id = pointer++;
     GestureBinding.instance.handlePointerEvent(
       PointerDownEvent(

@@ -110,6 +110,9 @@ class ControlsPageState extends State<ControlsPage> {
       }
     };
     picture.onError = (e) => _say('The camera stream failed: $e');
+    // A USB webcam keeps its settings when a program ends: start from what
+    // the panel shows, not from what the last program left.
+    _applyDefaults();
     picture.start();
     _metadataTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
       final next = _camera.metadata;
@@ -185,27 +188,45 @@ class ControlsPageState extends State<ControlsPage> {
     }
   });
 
-  void reset() => _set(() {
-    manualExposure = false;
-    compensation = 0;
-    metering = MeteringMode.centreWeighted;
-    whiteBalance = 'auto';
-    brightness = 0;
-    contrast = 1;
-    saturation = 1;
-    sharpness = 1;
-    zoom = 1;
-    _applyExposure();
-    _camera
-      ..exposureCompensation = 0
-      ..meteringMode = metering
-      ..whiteBalance = WhiteBalance.auto
-      ..brightness = 0
-      ..contrast = 1
-      ..saturation = 1
-      ..sharpness = 1
-      ..zoom = 1;
-  });
+  void reset() {
+    setState(() {
+      manualExposure = false;
+      compensation = 0;
+      metering = MeteringMode.centreWeighted;
+      whiteBalance = 'auto';
+      brightness = 0;
+      contrast = 1;
+      saturation = 1;
+      sharpness = 1;
+      zoom = 1;
+      message = null;
+    });
+    _applyDefaults();
+  }
+
+  /// Sets the camera to what the panel shows after [reset]. Every setting
+  /// on its own: a camera without one of them, such as a USB webcam
+  /// without zoom, still gets the others.
+  void _applyDefaults() {
+    for (final apply in <void Function()>[
+      () => _camera.exposureTime = null,
+      () => _camera.analogueGain = null,
+      () => _camera.exposureCompensation = 0,
+      () => _camera.meteringMode = MeteringMode.centreWeighted,
+      () => _camera.whiteBalance = WhiteBalance.auto,
+      () => _camera.brightness = 0,
+      () => _camera.contrast = 1,
+      () => _camera.saturation = 1,
+      () => _camera.sharpness = 1,
+      () => _camera.zoom = 1,
+    ]) {
+      try {
+        apply();
+      } on PicamException {
+        // nothing to reset where the camera has no such setting
+      }
+    }
+  }
 
   /// The last photo taken.
   String? photoPath;
@@ -242,12 +263,16 @@ class ControlsPageState extends State<ControlsPage> {
     if (m == null) {
       return 'waiting for the camera…';
     }
+    final fps = '${picture.shownFps.value.toStringAsFixed(0)} fps';
+    if (m.exposureTime <= Duration.zero) {
+      // a USB webcam says nothing about its exposure and its colours
+      return 'this camera does not report its exposure  ·  $fps';
+    }
     return '${_shutter(m.exposureTime.inMicroseconds.toDouble())}  ·  '
         'gain ${(m.analogueGain * m.digitalGain).toStringAsFixed(2)}  ·  '
         '${m.lux.round()} lux  ·  ${m.colourTemperature} K  ·  '
         'red ${m.colourGainRed.toStringAsFixed(2)} '
-        'blue ${m.colourGainBlue.toStringAsFixed(2)}  ·  '
-        '${picture.shownFps.value.toStringAsFixed(0)} fps';
+        'blue ${m.colourGainBlue.toStringAsFixed(2)}  ·  $fps';
   }
 
   @override

@@ -89,18 +89,18 @@ int row_neon(const Coeffs &c, const uint8_t *y, const uint8_t *u, const uint8_t 
 					  vmulq_n_s16(vv, static_cast<int16_t>(c.gv)));
 		int16x8_t b_c = vmulq_n_s16(uu, static_cast<int16_t>(c.bu));
 
-		/* every chroma sample covers two pixels */
-		int16x8_t r_lo = vzip1q_s16(r_c, r_c), r_hi = vzip2q_s16(r_c, r_c);
-		int16x8_t g_lo = vzip1q_s16(g_c, g_c), g_hi = vzip2q_s16(g_c, g_c);
-		int16x8_t b_lo = vzip1q_s16(b_c, b_c), b_hi = vzip2q_s16(b_c, b_c);
+		/* every chroma sample covers two pixels; vzipq exists on 32 and 64 bit ARM */
+		const int16x8x2_t r = vzipq_s16(r_c, r_c);
+		const int16x8x2_t g = vzipq_s16(g_c, g_c);
+		const int16x8x2_t b = vzipq_s16(b_c, b_c);
 
 		uint8x16x4_t out;
-		out.val[0] = vcombine_u8(vqshrun_n_s16(vqaddq_s16(y_lo, r_lo), 6),
-					 vqshrun_n_s16(vqaddq_s16(y_hi, r_hi), 6));
-		out.val[1] = vcombine_u8(vqshrun_n_s16(vqsubq_s16(y_lo, g_lo), 6),
-					 vqshrun_n_s16(vqsubq_s16(y_hi, g_hi), 6));
-		out.val[2] = vcombine_u8(vqshrun_n_s16(vqaddq_s16(y_lo, b_lo), 6),
-					 vqshrun_n_s16(vqaddq_s16(y_hi, b_hi), 6));
+		out.val[0] = vcombine_u8(vqshrun_n_s16(vqaddq_s16(y_lo, r.val[0]), 6),
+					 vqshrun_n_s16(vqaddq_s16(y_hi, r.val[1]), 6));
+		out.val[1] = vcombine_u8(vqshrun_n_s16(vqsubq_s16(y_lo, g.val[0]), 6),
+					 vqshrun_n_s16(vqsubq_s16(y_hi, g.val[1]), 6));
+		out.val[2] = vcombine_u8(vqshrun_n_s16(vqaddq_s16(y_lo, b.val[0]), 6),
+					 vqshrun_n_s16(vqaddq_s16(y_hi, b.val[1]), 6));
 		out.val[3] = alpha;
 		vst4q_u8(dst + 4 * x, out);
 	}

@@ -421,7 +421,11 @@ int Manager::open(int index, picam_t **out, std::string &error)
 	}
 	std::vector<SensorMode> modes = probeModes(camera.get());
 	auto session = std::make_shared<Session>(camera, index, std::move(modes));
-	picam_t *handle = reinterpret_cast<picam_t *>(session.get());
+	/*
+	 * Not the address of the session: a later session could get the same one,
+	 * and a handle kept from before would then act on the wrong camera.
+	 */
+	picam_t *handle = reinterpret_cast<picam_t *>(++last_handle_);
 	{
 		std::lock_guard<std::mutex> map(map_mutex_);
 		sessions_[handle] = session;
@@ -430,20 +434,24 @@ int Manager::open(int index, picam_t **out, std::string &error)
 	return PICAM_OK;
 }
 
-int Manager::close(picam_t *handle)
+int Manager::close(picam_t *handle, std::string &error)
 {
 	std::lock_guard<std::mutex> lock(lifecycle_mutex_);
 	std::shared_ptr<Session> session;
 	{
 		std::lock_guard<std::mutex> map(map_mutex_);
 		auto it = sessions_.find(handle);
-		if (it == sessions_.end())
+		if (it == sessions_.end()) {
+			error = "invalid or closed camera handle";
 			return PICAM_ERR_INVALID_ARG;
+		}
 		session = it->second;
 		sessions_.erase(it);
 	}
-	session->close();
-	return PICAM_OK;
+	int ret = session->close();
+	if (ret != PICAM_OK)
+		error = session->lastError();
+	return ret;
 }
 
 std::shared_ptr<Session> Manager::find(picam_t *handle)

@@ -10,6 +10,7 @@
 #ifdef PICAM_HAVE_OPENH264
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -43,9 +44,12 @@ struct SoftH264Encoder::Impl {
 	std::deque<Item> queue;
 	bool stopping = false;
 	std::vector<uint8_t> packet;
+	std::function<void()> on_failure;
+	std::atomic<bool> failed{ false }; /* the encoder returned an error */
+	std::atomic<uint64_t> lost{ 0 };   /* queued frames that are not in the video */
 
 	void run();
-	void encode(const Item &item);
+	bool encode(const Item &item);
 	void release()
 	{
 		if (encoder) {
@@ -67,7 +71,15 @@ void SoftH264Encoder::Impl::run()
 				return; /* stopping, and everything queued is encoded */
 			item = std::move(queue.front());
 		}
-		encode(item);
+		if (failed) {
+			lost++; /* queued before the failure */
+		} else if (!encode(item)) {
+			/* the state of the encoder is unknown now: it encodes nothing more */
+			failed = true;
+			lost++;
+			if (on_failure)
+				on_failure();
+		}
 		{
 			/* the frame counted as queued until it was encoded */
 			std::lock_guard<std::mutex> lock(mutex);
@@ -76,7 +88,8 @@ void SoftH264Encoder::Impl::run()
 	}
 }
 
-void SoftH264Encoder::Impl::encode(const Item &item)
+/* False when the encoder failed; a frame it leaves out counts as lost. */
+bool SoftH264Encoder::Impl::encode(const Item &item)
 {
 	SSourcePicture picture = {};
 	picture.iColorFormat = videoFormatI420;
@@ -92,9 +105,11 @@ void SoftH264Encoder::Impl::encode(const Item &item)
 
 	SFrameBSInfo info = {};
 	if (encoder->EncodeFrame(&picture, &info) != cmResultSuccess)
-		return;
-	if (info.eFrameType == videoFrameTypeSkip || info.eFrameType == videoFrameTypeInvalid)
-		return;
+		return false;
+	if (info.eFrameType == videoFrameTypeSkip || info.eFrameType == videoFrameTypeInvalid) {
+		lost++;
+		return true;
+	}
 
 	/* the NAL units of all layers follow each other, with start codes */
 	packet.clear();
@@ -105,10 +120,13 @@ void SoftH264Encoder::Impl::encode(const Item &item)
 			size += layer.pNalLengthInByte[n];
 		packet.insert(packet.end(), layer.pBsBuf, layer.pBsBuf + size);
 	}
-	if (packet.empty())
-		return;
+	if (packet.empty()) {
+		lost++;
+		return true;
+	}
 	bool keyframe = info.eFrameType == videoFrameTypeIDR || info.eFrameType == videoFrameTypeI;
 	output(packet.data(), packet.size(), item.timestamp_us, keyframe);
+	return true;
 }
 
 bool soft_h264_supported()
@@ -121,6 +139,16 @@ SoftH264Encoder::SoftH264Encoder() : impl_(std::make_unique<Impl>()) {}
 SoftH264Encoder::~SoftH264Encoder()
 {
 	stop();
+}
+
+void SoftH264Encoder::onFailure(std::function<void()> fn)
+{
+	impl_->on_failure = std::move(fn);
+}
+
+uint64_t SoftH264Encoder::lostFrames() const
+{
+	return impl_->lost;
 }
 
 bool SoftH264Encoder::start(const H264Params &p, OutputCallback output, std::string &error)
@@ -217,6 +245,8 @@ bool SoftH264Encoder::start(const H264Params &p, OutputCallback output, std::str
 	d.params = p;
 	d.output = std::move(output);
 	d.stopping = false;
+	d.failed = false;
+	d.lost = 0;
 	d.queue.clear();
 	d.thread = std::thread([&d] { d.run(); });
 	return true;
@@ -229,8 +259,8 @@ bool SoftH264Encoder::encodeFrame(const VideoFrame &frame, int64_t timestamp_us,
 		return false;
 	{
 		std::lock_guard<std::mutex> lock(d.mutex);
-		if (d.stopping || d.queue.size() >= kMaxQueue)
-			return false; /* the encoder is behind: drop this frame */
+		if (d.stopping || d.failed || d.queue.size() >= kMaxQueue)
+			return false; /* the encoder is behind, or has failed: drop this frame */
 		d.queue.push_back({ frame, timestamp_us, std::move(keepalive) });
 	}
 	d.cond.notify_one();
@@ -267,6 +297,13 @@ bool soft_h264_supported()
 
 SoftH264Encoder::SoftH264Encoder() : impl_(std::make_unique<Impl>()) {}
 SoftH264Encoder::~SoftH264Encoder() = default;
+
+void SoftH264Encoder::onFailure(std::function<void()>) {}
+
+uint64_t SoftH264Encoder::lostFrames() const
+{
+	return 0;
+}
 
 bool SoftH264Encoder::start(const H264Params &, OutputCallback, std::string &error)
 {

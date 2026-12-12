@@ -156,6 +156,9 @@ bool RawFileSink::finish()
 		error_ = errno_message("close failed");
 		return false;
 	}
+	/* as for an MP4 file: a recording without a single frame is not one */
+	if (error_.empty() && bytes_ == 0)
+		error_ = "no video data was recorded";
 	return error_.empty();
 }
 

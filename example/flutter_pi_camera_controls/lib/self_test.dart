@@ -53,14 +53,17 @@ Future<void> runSelfTest(SelfTest test, ControlsPageState page) async {
   );
   await test.tap('slider-brightness', fx: 0.5);
 
-  // saturation
+  // saturation. Without colour the image processor of the Pi delivers both
+  // colour planes as 127 instead of 128, which makes green 3 of 255 more
+  // than red and blue in every pixel: a difference of 6.0 whatever the
+  // camera looks at.
   await test.tap('slider-saturation', fx: 0.03);
   now = await settle();
   test.check(
-    page.saturation < 0.1 && now.colour < start.colour * 0.3,
+    page.saturation < 0.1 && now.colour < 6.5 && now.colour < start.colour,
     'saturation slider at ${page.saturation.toStringAsFixed(2)}: colour '
     '${start.colour.toStringAsFixed(1)} -> ${now.colour.toStringAsFixed(1)} '
-    '(0 is grey)',
+    '(grey: 6.0 is what the camera leaves)',
   );
   await test.tap('reset');
   final afterReset = await settle();
@@ -150,6 +153,11 @@ Future<void> runSelfTest(SelfTest test, ControlsPageState page) async {
     '${test.imageSize(path)}',
   );
   await test.pause(1500);
+  // the picture of a USB webcam is back two seconds after its restart
+  final back = Stopwatch()..start();
+  while (page.picture.shownFps.value <= 10 && back.elapsedMilliseconds < 5000) {
+    await test.pause(100);
+  }
   test.check(
     page.picture.shownFps.value > 10 && brightness() > 0,
     'the live picture continues after the photo',

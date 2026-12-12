@@ -300,13 +300,15 @@ std::string Session::lastError()
 	return last_error_;
 }
 
-void Session::close()
+int Session::close()
 {
 	std::lock_guard<std::mutex> lock(api_mutex_);
 	if (closed_)
-		return;
+		return PICAM_OK;
+	/* a recording is finished first; that it failed is the result */
+	int result = PICAM_OK;
 	if (running_)
-		stopLocked();
+		result = stopLocked();
 	releaseBuffers();
 	config_.reset();
 	configured_ = false;
@@ -319,6 +321,7 @@ void Session::close()
 	camera_.reset();
 	closed_ = true;
 	pool_.wakeAll();
+	return result;
 }
 
 int Session::state()
@@ -1392,6 +1395,8 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 		return fail(PICAM_ERR_STATE, "the camera is closed");
 	if (!data || !size)
 		return fail(PICAM_ERR_INVALID_ARG, "invalid arguments");
+	*data = nullptr;
+	*size = 0;
 	if (recording_)
 		return fail(PICAM_ERR_BUSY, "cannot capture a still while recording");
 
@@ -1410,6 +1415,9 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 		      ((width == 0 && height == 0) || (width == main_.width && height == main_.height));
 
 	int result = PICAM_OK;
+	/* handed out at the very end, when nothing can fail any more */
+	uint8_t *jpeg = nullptr;
+	unsigned long length = 0;
 	if (!direct) {
 		if (running_)
 			stopLocked();
@@ -1442,15 +1450,9 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 			result = fail(PICAM_ERR_LIBCAMERA, "the frame buffer is not mapped");
 		} else {
 			std::string error;
-			uint8_t *jpeg = nullptr;
-			unsigned long length = 0;
-			if (encode_jpeg_yuv420(y, main_.stride, u, v, main_.stride / 2, main_.width, main_.height,
-					       quality, &jpeg, &length, error)) {
-				*data = jpeg;
-				*size = static_cast<uint32_t>(length);
-			} else {
+			if (!encode_jpeg_yuv420(y, main_.stride, u, v, main_.stride / 2, main_.width, main_.height,
+						quality, &jpeg, &length, error))
 				result = fail(PICAM_ERR_ENCODER, error);
-			}
 		}
 	}
 
@@ -1468,7 +1470,14 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 				fail(result, capture_error);
 		}
 	}
-	return result;
+	if (result != PICAM_OK) {
+		/* also a photo that was taken, when the camera could not be restored */
+		free(jpeg);
+		return result;
+	}
+	*data = jpeg;
+	*size = static_cast<uint32_t>(length);
+	return PICAM_OK;
 }
 
 /* ---- Session: recording --------------------------------------------------- */
@@ -1492,7 +1501,13 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	if (wanted < PICAM_ENCODER_AUTO || wanted > PICAM_ENCODER_SOFTWARE)
 		return fail(PICAM_ERR_INVALID_ARG, "unknown encoder");
 	bool hardware = !H264Encoder::findDevice().empty();
-	bool too_large = main_.width > 1920 || main_.height > 1920;
+	/*
+	 * The hardware encoder takes the picture area of 1920x1080, upright or on
+	 * its side: 8160 macroblocks. Beyond that it writes a damaged stream
+	 * (1920x1152) or does not start at all (1920x1200).
+	 */
+	const uint32_t macroblocks = ((main_.width + 15) / 16) * ((main_.height + 15) / 16);
+	bool too_large = main_.width > 1920 || main_.height > 1920 || macroblocks > 8160;
 	bool no_dmabuf = software_ && !soft_pool_.dmabuf();
 	bool use_software;
 	if (wanted == PICAM_ENCODER_SOFTWARE) {
@@ -1617,14 +1632,22 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	record_first_us_ = -1;
 	record_last_us_ = -1;
 	record_failed_ = false;
+	record_encoder_failed_ = false;
 	record_base_ns_ = -1;
 	record_fresh_deadline_ns_ = boottime_ns() + 3000000000LL;
 
 	std::unique_ptr<VideoEncoder> encoder;
-	if (use_software)
-		encoder = std::make_unique<SoftH264Encoder>();
-	else
+	if (use_software) {
+		auto soft = std::make_unique<SoftH264Encoder>();
+		soft->onFailure([this] {
+			/* the video ends here: said now, not only when it is stopped */
+			record_encoder_failed_ = true;
+			postEvent(PICAM_EVENT_ERROR, PICAM_ERR_ENCODER);
+		});
+		encoder = std::move(soft);
+	} else {
 		encoder = std::make_unique<H264Encoder>();
+	}
 	record_encoder_ = use_software ? PICAM_ENCODER_SOFTWARE : PICAM_ENCODER_HARDWARE;
 	std::string error;
 	bool started = encoder->start(
@@ -1689,6 +1712,8 @@ int Session::stopRecordingLocked(picam_recording_stats_t *out)
 		audio.reset();
 	}
 	encoder->stop();
+	/* frames the encoder took and then left out */
+	record_dropped_ += encoder->lostFrames();
 	encoder.reset();
 
 	bool ok = sink_->finish();
@@ -1708,6 +1733,8 @@ int Session::stopRecordingLocked(picam_recording_stats_t *out)
 	}
 	if (!ok || record_failed_)
 		return fail(PICAM_ERR_IO, error.empty() ? "writing the recording failed" : error);
+	if (record_encoder_failed_)
+		return fail(PICAM_ERR_ENCODER, "the H.264 encoder failed during the recording; the video ends early");
 	return PICAM_OK;
 }
 

@@ -1,3 +1,53 @@
+## 0.3.1
+
+Fixes after a code review. The native library keeps ABI version 2; rebuild
+`libpicam.so` to get the native fixes.
+
+* `PiCamera.errors` reports the failures of a recording without a listener
+  on `frames()` too. Before, nothing arrived unless the frame stream was
+  listened to.
+* `recordVideo()` stops only the recording it started. Before, one that was
+  stopped early could stop a later recording when its time was over.
+* `startRecording()` keeps the `sensorMode` and `bufferCount` of a video
+  configuration set with `configure()`.
+* `frames(fps: ...)` on a camera that is already running restarts it with
+  that frame rate; before, the rate was ignored. During a recording with
+  another rate it fails with `PicamErrorCode.busy`.
+* `dispose()` completes with an error when the recording in progress could
+  not be finished (the camera is released all the same). Before, it
+  reported success.
+* A video with more picture area than 1920x1080 is encoded in software
+  when the encoder is chosen automatically. The hardware encoder refused
+  such sizes or wrote a damaged video (1920x1152).
+* A raw H.264 recording without a single frame fails with "no video data
+  was recorded", as an MP4 recording does. Before, it gave an empty file.
+* A failing software encoder is reported on `PiCamera.errors` and by
+  `stopRecording()`, and the frames it leaves out count in
+  `RecordingStats.dropped`.
+* With two webcams of the same model, a camera no longer gets the
+  microphone of the other one when its own is missing.
+* A camera object kept from before `Picam.reset()` cannot act on a camera
+  opened later: native handles are never reused.
+* `open()` and `openAsync()` release the camera when its description cannot
+  be read; a photo is freed when the camera cannot switch back afterwards.
+* `libpicam.so` builds on 32-bit ARM with NEON; the first frames of two
+  webcams starting together no longer race.
+* Examples: the motion camera lists and deletes only its own
+  `clip_*.mp4` files, not other videos in its directory; the camera example
+  leaves "Stop" when stopping fails; "Finish now" of the time lapse does
+  not wait for the next photo; the face detection model is checked against
+  its SHA-256 also when it is already there.
+  The camera controls example shows its panel with a camera that does not
+  report its exposure (a USB webcam); before, it failed there.
+* New flutter-pi example app `flutter_pi_code_reader`: reads QR codes and
+  barcodes in the live picture with the pure Dart package zxing_lib and
+  shows what they hold.
+* The self tests of the touch-screen examples can take their taps from a
+  touch screen (`PICAM_DEMO_SELFTEST_TOUCH`).
+  `example/picam_demo_kit/tool/virtual_touch.py` is one without hardware;
+  the seven apps with taps in their self test pass with it on a Raspberry
+  Pi 4.
+
 ## 0.3.0
 
 * Sound for video recordings: `VideoOptions(audio: AudioOptions())` records

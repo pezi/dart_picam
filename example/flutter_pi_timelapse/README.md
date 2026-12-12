@@ -34,7 +34,9 @@ A film can be 2 GB at most, about 3000 photos of 1920x1080.
 ## 🏗️ Getting it running
 
 Tested on a Raspberry Pi 3 Model B+ with an IMX219 camera and a 1920x1080
-HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac.
+HDMI display, built with Flutter 3.50.2 and flutterpi_tool 0.14.0 on a Mac;
+later also on a Raspberry Pi 4 Model B without a display and with two USB
+webcams, see the self test.
 The setup on the Pi is the one of
 [flutter_pi_camera](../flutter_pi_camera); OpenCV is not needed.
 
@@ -66,7 +68,13 @@ cd flutter_pi_timelapse
 * **Timing.** Photos are taken by the clock: a slow photo does not shift
   the following ones. On the Raspberry Pi 3 a photo of 1920x1080 takes
   0.37 s while the live picture runs, and six photos one second apart were
-  at most 12 ms off.
+  at most 12 ms off. On the Raspberry Pi 4 a photo takes 0.25 to 0.35 s,
+  and 30 photos one second apart were at most 99 ms off.
+* **A USB webcam is slower**, because it is restarted for every photo: a
+  photo takes 1.3 s with a Microsoft LifeCam HD-3000 and 2.6 s with a
+  Logitech C270. With a shorter interval the photos follow each other
+  without a pause, and the recording takes longer than announced. The
+  photos are as large as the webcam allows, 1280x720 with these two.
 * **Exposure and white balance are automatic** for every photo. When the
   light changes, the film can flicker. Fixed settings as in
   [flutter_pi_camera_controls](../flutter_pi_camera_controls) would avoid
@@ -107,13 +115,23 @@ SELFTEST: PASSED
 The film of this run was copied to a Mac, where ffprobe read it as Motion
 JPEG, 1920x1080, six frames, and ffmpeg decoded it without errors.
 
+On the Raspberry Pi 4 the test passed with films of 6 and of 30 photos.
+With `PICAM_DEMO_SELFTEST_TOUCH` its nine taps came from a virtual touch
+screen through flutter-pi and arrived at their places, see
+[picam_demo_kit](../picam_demo_kit).
+
+With a USB webcam (`PICAM_DEMO_CAMERA=1 PICAM_DEMO_PHOTO_SIZE=1280x720`)
+the test passes with the LifeCam HD-3000. With the Logitech C270 one check
+fails: the photos are 2.6 s apart instead of one second.
+
 ## What was not tested
 
-* A finger on a touch screen: none was connected.
+* A finger on a real touch screen: none was connected. The taps came from
+  the self test or from a virtual touch screen.
 * A long recording: the longest one here had six photos. Hours of
   recording, a full disk and the 2 GB limit were not tried.
 * Playing the film in players other than ffmpeg.
-* A Raspberry Pi 4 and other cameras.
+* Pi cameras other than the IMX219, and a Raspberry Pi 5.
 
 ## Files
 

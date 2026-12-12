@@ -137,8 +137,11 @@ public:
 	Session(std::shared_ptr<libcamera::Camera> camera, int index, std::vector<SensorMode> modes);
 	~Session();
 
-	/* Stops everything and releases the camera. */
-	void close();
+	/*
+	 * Stops everything and releases the camera. Returns the error of a
+	 * recording that was in progress and could not be finished.
+	 */
+	int close();
 
 	int configure(picam_config_t *cfg);
 	int start();
@@ -291,6 +294,7 @@ private:
 	int64_t last_frame_arrival_ns_ = 0;    /* process thread only */
 	int flowing_frames_ = 0;               /* process thread only */
 	std::atomic<bool> record_failed_{ false };
+	std::atomic<bool> record_encoder_failed_{ false }; /* the encoder gave up */
 };
 
 } /* namespace picam */
