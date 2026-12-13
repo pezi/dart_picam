@@ -848,9 +848,12 @@ class PiCamera {
   /// again, unless [start] was called or a recording is running. A camera
   /// that is already running keeps its preview when that has the [size] and
   /// [fps] asked for; otherwise it is restarted with them, which is not
-  /// possible during a recording. Only the newest frame is delivered: frames
-  /// that arrive while the listener is busy are skipped and counted in
-  /// [CameraFrame.dropped].
+  /// possible during a recording. If [fps] conflicts with an explicit
+  /// [frameRate] override, the stream reports [PicamErrorCode.busy]. Set
+  /// [frameRate] to `null` to use the configured rate again.
+  ///
+  /// Only the newest frame is delivered. Frames that arrive while the
+  /// listener is busy are skipped and counted in [CameraFrame.dropped].
   ///
   /// Every frame must be released with [CameraFrame.release].
   ///
@@ -882,12 +885,18 @@ class PiCamera {
       if (_frames != controller || _disposed) {
         return; // cancelled in the meantime
       }
+      // The native control survives reconfiguration and takes precedence.
+      final rate = _frameRate;
+      if (fps != null && rate != null && fps != rate) {
+        throw PicamException(PicamErrorCode.busy,
+            'frameRate is set to $rate fps. Set frameRate to null before requesting $fps fps.');
+      }
       final active = _active;
       final running = isRunning;
       final suitable = running &&
           active?.previewSize != null &&
           (size == null || active!.previewSize == size) &&
-          (fps == null || active!.fps == fps);
+          (fps == null || (rate ?? active!.fps) == fps);
       if (!suitable) {
         if (isRecording) {
           throw PicamException(
@@ -1169,7 +1178,7 @@ class PiCamera {
   double? get frameRate => _frameRate;
   set frameRate(double? value) {
     _setControl(_ctrlFrameRate, [value ?? 0]);
-    _frameRate = value;
+    _frameRate = value != null && value > 0 ? value : null;
   }
 
   /// Focus mode of cameras with a lens motor (e.g. Camera Module 3). Throws

@@ -104,9 +104,9 @@ bool SoftH264Encoder::Impl::encode(const Item &item)
 	picture.uiTimeStamp = item.timestamp_us / 1000;
 
 	SFrameBSInfo info = {};
-	if (encoder->EncodeFrame(&picture, &info) != cmResultSuccess)
+	if (encoder->EncodeFrame(&picture, &info) != cmResultSuccess || info.eFrameType == videoFrameTypeInvalid)
 		return false;
-	if (info.eFrameType == videoFrameTypeSkip || info.eFrameType == videoFrameTypeInvalid) {
+	if (info.eFrameType == videoFrameTypeSkip) {
 		lost++;
 		return true;
 	}
@@ -115,15 +115,20 @@ bool SoftH264Encoder::Impl::encode(const Item &item)
 	packet.clear();
 	for (int i = 0; i < info.iLayerNum; i++) {
 		const SLayerBSInfo &layer = info.sLayerInfo[i];
+		if (!layer.iNalCount)
+			continue;
+		if (!layer.pBsBuf || !layer.pNalLengthInByte)
+			return false;
 		size_t size = 0;
-		for (int n = 0; n < layer.iNalCount; n++)
+		for (int n = 0; n < layer.iNalCount; n++) {
+			if (layer.pNalLengthInByte[n] <= 0)
+				return false;
 			size += layer.pNalLengthInByte[n];
+		}
 		packet.insert(packet.end(), layer.pBsBuf, layer.pBsBuf + size);
 	}
-	if (packet.empty()) {
-		lost++;
-		return true;
-	}
+	if (packet.empty())
+		return false;
 	bool keyframe = info.eFrameType == videoFrameTypeIDR || info.eFrameType == videoFrameTypeI;
 	output(packet.data(), packet.size(), item.timestamp_us, keyframe);
 	return true;

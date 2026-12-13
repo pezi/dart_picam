@@ -1,3 +1,32 @@
+## 0.3.2
+
+Rebuild `libpicam.so` to get the recording fixes. The native ABI stays at
+version 2.
+
+* `frames(fps: ...)` now respects an explicit `PiCamera.frameRate` when
+  reusing a running preview. A conflicting request reports
+  `PicamErrorCode.busy`. Set `frameRate` to `null` before requesting a
+  different rate.
+* Raw H.264 recordings now fail if the encoder sends only headers or
+  never sends the first slice of a picture.
+* Invalid or empty OpenH264 output now raises an encoder error, even if
+  the first frame fails. Frames the encoder deliberately skips still
+  count towards `RecordingStats.dropped`.
+
+The 22 new [flutter-pi examples](README.md#more-apps-for-a-touch-screen)
+bring the total to 32. Each has a setup guide and deployment script.
+
+* Inspect and measure with a digital microscope, reading magnifier,
+  negative scanner, parcel measurement tool and colour inspector.
+* Run object detection, pet monitoring and exercise coaching locally,
+  track plant growth and compare parts against a reference image.
+* Try light painting, a delayed mirror, retro camera effects, a kaleidoscope,
+  green screen, photo finish, air drawing and star trails.
+* Stream live MJPEG to a browser with the IP camera and 3D printer monitor.
+  The printer monitor also saves progress photos and exports a time-lapse.
+* Capture visitor photos with a GPIO doorbell or overlay BME680 readings
+  and 24-hour weather trends on photographs with the weather camera.
+
 ## 0.3.1
 
 Fixes after a code review. The native library keeps ABI version 2; rebuild

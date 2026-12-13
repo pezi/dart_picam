@@ -50,6 +50,7 @@ public:
 
 private:
 	FILE *file_ = nullptr;
+	bool has_picture_ = false;
 };
 
 /*

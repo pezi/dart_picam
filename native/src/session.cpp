@@ -1731,10 +1731,11 @@ int Session::stopRecordingLocked(picam_recording_stats_t *out)
 		out->encoder = record_encoder_;
 		out->reserved = 0;
 	}
+	/* If the first frame failed, the empty file is a consequence of that failure. */
+	if (record_encoder_failed_ && !record_failed_)
+		return fail(PICAM_ERR_ENCODER, "the H.264 encoder failed during the recording; the video ends early");
 	if (!ok || record_failed_)
 		return fail(PICAM_ERR_IO, error.empty() ? "writing the recording failed" : error);
-	if (record_encoder_failed_)
-		return fail(PICAM_ERR_ENCODER, "the H.264 encoder failed during the recording; the video ends early");
 	return PICAM_OK;
 }
 

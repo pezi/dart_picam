@@ -3,6 +3,7 @@
 // LICENSE file.
 
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dart_picam/dart_picam.dart';
@@ -32,6 +33,10 @@ class LivePicture {
   /// Called with every frame while it is valid, before it is shown. The
   /// frame is released by this class; do not keep it.
   void Function(CameraFrame frame)? onFrame;
+
+  /// Optional RGBA replacement for frames about to be displayed. Its size
+  /// must match the camera frame. The callback never owns the input frame.
+  Uint8List Function(CameraFrame frame)? render;
 
   /// Called when the stream fails.
   void Function(Object error)? onError;
@@ -81,9 +86,20 @@ class LivePicture {
       frame.release();
       return;
     }
+    final Uint8List pixels;
+    try {
+      pixels = render?.call(frame) ?? frame.pixels;
+      if (pixels.length != frame.width * frame.height * 4) {
+        throw StateError('Wrong RGBA image size');
+      }
+    } catch (e) {
+      frame.release();
+      onError?.call(e);
+      return;
+    }
     _decoding = true;
     ui.decodeImageFromPixels(
-      frame.pixels,
+      pixels,
       frame.width,
       frame.height,
       ui.PixelFormat.rgba8888,

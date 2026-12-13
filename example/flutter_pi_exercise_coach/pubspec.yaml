@@ -1,0 +1,26 @@
+name: flutter_pi_exercise_coach
+description: Exercise coach on flutter-pi with dart_picam.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  dart_picam:
+    path: ../..
+  picam_demo_kit:
+    path: ../picam_demo_kit
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/model.tflite

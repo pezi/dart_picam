@@ -64,12 +64,13 @@ List<int> nalTypes(Uint8List data) {
 /// An encoder may write one picture as several slices, each a NAL unit of
 /// type 1 or 5. Only the first slice of a picture is counted: the one that
 /// begins with macroblock 0, which is written as a single 1 bit.
-int h264FrameCount(Uint8List data) {
+/// With [idrOnly], count only IDR pictures (type 5).
+int h264FrameCount(Uint8List data, {bool idrOnly = false}) {
   var count = 0;
   for (var i = 0; i + 4 < data.length; i++) {
     if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
       final type = data[i + 3] & 0x1F;
-      if ((type == 1 || type == 5) && (data[i + 4] & 0x80) != 0) {
+      if ((type == 5 || (!idrOnly && type == 1)) && (data[i + 4] & 0x80) != 0) {
         count++;
       }
       i += 2;

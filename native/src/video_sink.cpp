@@ -126,6 +126,9 @@ RawFileSink::~RawFileSink()
 
 bool RawFileSink::open(const std::string &path)
 {
+	has_picture_ = false;
+	bytes_ = 0;
+	error_.clear();
 	file_ = fopen(path.c_str(), "wb");
 	if (!file_) {
 		error_ = errno_message("cannot create " + path);
@@ -142,6 +145,17 @@ bool RawFileSink::write(const uint8_t *data, size_t size, int64_t, bool)
 		error_ = errno_message("write failed");
 		return false;
 	}
+	/* The encoder can send the parameter sets in a buffer of their own.
+	 * Only the first slice of a picture starts with first_mb_in_slice = 0
+	 * (a single 1 bit). Stop inspecting buffers once we have seen one. */
+	if (!has_picture_) {
+		for (const NalUnit &nal : split_annexb(data, size)) {
+			if ((nal.type() == 1 || nal.type() == 5) && nal.size > 1 && (nal.data[1] & 0x80)) {
+				has_picture_ = true;
+				break;
+			}
+		}
+	}
 	bytes_ += size;
 	return true;
 }
@@ -157,7 +171,7 @@ bool RawFileSink::finish()
 		return false;
 	}
 	/* as for an MP4 file: a recording without a single frame is not one */
-	if (error_.empty() && bytes_ == 0)
+	if (error_.empty() && !has_picture_)
 		error_ = "no video data was recorded";
 	return error_.empty();
 }

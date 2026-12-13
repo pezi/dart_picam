@@ -14,4 +14,26 @@ analyzer:
     - example/flutter_pi_motion_camera/**
     - example/flutter_pi_scanner/**
     - example/flutter_pi_code_reader/**
+    - example/flutter_pi_microscope/**
+    - example/flutter_pi_magnifier/**
+    - example/flutter_pi_negative_scanner/**
+    - example/flutter_pi_parcel_measure/**
+    - example/flutter_pi_colour_inspector/**
+    - example/flutter_pi_object_detection/**
+    - example/flutter_pi_plant_monitor/**
+    - example/flutter_pi_quality_inspection/**
+    - example/flutter_pi_exercise_coach/**
+    - example/flutter_pi_pet_monitor/**
+    - example/flutter_pi_light_painting/**
+    - example/flutter_pi_delayed_mirror/**
+    - example/flutter_pi_retro_camera/**
+    - example/flutter_pi_kaleidoscope/**
+    - example/flutter_pi_green_screen/**
+    - example/flutter_pi_photo_finish/**
+    - example/flutter_pi_air_drawing/**
+    - example/flutter_pi_star_trails/**
+    - example/flutter_pi_weather_camera/**
+    - example/flutter_pi_video_doorbell/**
+    - example/flutter_pi_ip_camera/**
+    - example/flutter_pi_printer_monitor/**
     - native/build/**

@@ -205,7 +205,7 @@ void main() {
       final types = nalTypes(data);
       expect(types.first, 7, reason: 'the stream starts with an SPS');
       expect(types, contains(8));
-      expect(types.where((t) => t == 5).length, greaterThanOrEqualTo(3),
+      expect(h264FrameCount(data, idrOnly: true), greaterThanOrEqualTo(3),
           reason: 'one key frame per second');
       // pictures, not slices: the software encoder writes several per picture
       expect(h264FrameCount(data), inInclusiveRange(70, 100));
@@ -364,6 +364,25 @@ void main() {
         expect(stats.frames, lessThan(maxFps * 3 + 8),
             reason: 'the sensor mode limits the frame rate');
       }
+    });
+
+    test('frames(fps:) respects the frameRate override', () async {
+      await camera.start();
+      camera.frameRate = 15;
+      // Both a new rate and the configured rate conflict with the override.
+      for (final fps in [10.0, 30.0]) {
+        await expectLater(
+            camera.frames(fps: fps).first,
+            throwsA(isA<PicamException>()
+                .having((e) => e.errorCode, 'errorCode', PicamErrorCode.busy)));
+      }
+      expect(camera.isRunning, isTrue);
+      expect(camera.frameRate, 15);
+      (await camera.frames(fps: 15).first).release();
+      expect(camera.activeConfig!.fps, 30);
+      camera.frameRate = null;
+      (await camera.frames(fps: 10).first).release();
+      expect(camera.activeConfig!.fps, 10);
     });
 
     test('frames(fps:) changes the frame rate of a running camera', () async {

@@ -375,6 +375,43 @@ by e-mail to an address typed on its own on-screen keyboard.
 | [flutter_pi_motion_camera](example/flutter_pi_motion_camera) | records an H.264 clip when OpenCV sees motion |
 | [flutter_pi_scanner](example/flutter_pi_scanner) | OpenCV finds a page, straightens it and saves it |
 | [flutter_pi_code_reader](example/flutter_pi_code_reader) | reads QR codes and barcodes and says what they hold, in pure Dart with zxing_lib |
+| [flutter_pi_microscope](example/flutter_pi_microscope) | Inspect details with 1–8× digital zoom, freeze, calibrated measurements and numbered pins |
+| [flutter_pi_magnifier](example/flutter_pi_magnifier) | Enlarge text with contrast, inversion and a movable reading guide |
+| [flutter_pi_negative_scanner](example/flutter_pi_negative_scanner) | Convert film negatives into full-resolution positive JPEGs with colour and exposure controls |
+| [flutter_pi_parcel_measure](example/flutter_pi_parcel_measure) | Measure the length and width of a flat parcel on a calibrated surface using OpenCV |
+| [flutter_pi_colour_inspector](example/flutter_pi_colour_inspector) | Sample RGB, HEX and HSV at a touch and see the colour name and complement |
+
+### Local vision and monitoring
+
+| Example | What it does |
+|---|---|
+| [flutter_pi_object_detection](example/flutter_pi_object_detection) | Detect everyday objects locally with labelled boxes and confidence scores |
+| [flutter_pi_pet_monitor](example/flutter_pi_pet_monitor) | Watch for cats and dogs and keep a local activity timeline |
+| [flutter_pi_exercise_coach](example/flutter_pi_exercise_coach) | Estimate body pose and count squats or curls with a live skeleton overlay |
+| [flutter_pi_plant_monitor](example/flutter_pi_plant_monitor) | Log projected leaf area, growth and leaf colour over time |
+| [flutter_pi_quality_inspection](example/flutter_pi_quality_inspection) | Highlight missing or misplaced components against a stored reference |
+
+### Creative cameras and motion
+
+| Example | What it does |
+|---|---|
+| [flutter_pi_light_painting](example/flutter_pi_light_painting) | Paint with moving light and see the accumulated photograph live |
+| [flutter_pi_delayed_mirror](example/flutter_pi_delayed_mirror) | Replay a mirrored live view with a selectable delay of 1, 3, 5 or 7 seconds |
+| [flutter_pi_retro_camera](example/flutter_pi_retro_camera) | Apply four live palettes with adjustable pixel size and save a PNG |
+| [flutter_pi_kaleidoscope](example/flutter_pi_kaleidoscope) | Create mirrored live patterns with a movable source point and rotation |
+| [flutter_pi_green_screen](example/flutter_pi_green_screen) | Replace a green or blue screen with a photo or virtual scene |
+| [flutter_pi_photo_finish](example/flutter_pi_photo_finish) | Build a finish-line strip from timestamped columns of successive frames |
+| [flutter_pi_air_drawing](example/flutter_pi_air_drawing) | Draw over live video by moving a coloured marker |
+| [flutter_pi_star_trails](example/flutter_pi_star_trails) | Stack bright night-sky pixels with shutter, gain and duration controls |
+
+### Network cameras and sensors
+
+| Example | What it does |
+|---|---|
+| [flutter_pi_ip_camera](example/flutter_pi_ip_camera) | Stream MJPEG directly from Dart with an authenticated browser control panel |
+| [flutter_pi_video_doorbell](example/flutter_pi_video_doorbell) | Ring via GPIO or touch, browse visitor photos and optionally send a webhook |
+| [flutter_pi_printer_monitor](example/flutter_pi_printer_monitor) | Watch a 3D print remotely, save progress photos and export an AVI time-lapse |
+| [flutter_pi_weather_camera](example/flutter_pi_weather_camera) | Overlay live BME680 readings and 24-hour weather trends on outdoor photos |
 
 They share [picam_demo_kit](example/picam_demo_kit).
 
