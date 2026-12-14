@@ -1,6 +1,6 @@
 # dart_picam
 
-![Pet camera demo using dart_picam](images/pet_cam.webp)
+![Pet camera demo using dart_picam](https://raw.githubusercontent.com/pezi/dart_picam/main/images/pet_cam.webp)
 
 [![pub package](https://img.shields.io/pub/v/dart_picam.svg)](https://pub.dev/packages/dart_picam)
 [![Pub Points](https://img.shields.io/pub/points/dart_picam)](https://pub.dev/packages/dart_picam/score)

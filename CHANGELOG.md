@@ -1,3 +1,8 @@
+## 0.3.4
+
+* Fixed the missing README header image on pub.dev by linking directly to
+  the image on GitHub.
+
 ## 0.3.3
 * The [analog gauge reader](example/flutter_pi_gauge_reader) example
   tracks a needle on a calibrated dial and plots readings from a local CSV log.
