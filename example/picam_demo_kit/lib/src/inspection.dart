@@ -105,6 +105,12 @@ abstract class InspectionState<T extends InspectionPage> extends State<T> {
     onPressed: busy ? null : toggleFreeze,
   );
 
+  /// Restore the full picture when leaving a zoomed inspection step.
+  void resetZoom() {
+    zoom = 1;
+    _centre = const Offset(.5, .5);
+  }
+
   Widget get zoomButtons => DemoChoice<int>(
     keyPrefix: 'zoom',
     values: const [1, 2, 4, 8],

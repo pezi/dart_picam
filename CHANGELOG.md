@@ -1,3 +1,7 @@
+## 0.3.3
+* The [analog gauge reader](example/flutter_pi_gauge_reader) example
+  tracks a needle on a calibrated dial and plots readings from a local CSV log.
+
 ## 0.3.2
 
 Rebuild `libpicam.so` to get the recording fixes. The native ABI stays at

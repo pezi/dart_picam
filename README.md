@@ -1,5 +1,7 @@
 # dart_picam
 
+![Pet camera demo using dart_picam](images/pet_cam.webp)
+
 [![pub package](https://img.shields.io/pub/v/dart_picam.svg)](https://pub.dev/packages/dart_picam)
 [![Pub Points](https://img.shields.io/pub/points/dart_picam)](https://pub.dev/packages/dart_picam/score)
 [![BSD License](https://img.shields.io/github/license/pezi/dart_picam)](https://opensource.org/license/bsd-3-clause)
@@ -389,6 +391,7 @@ by e-mail to an address typed on its own on-screen keyboard.
 | [flutter_pi_pet_monitor](example/flutter_pi_pet_monitor) | Watch for cats and dogs and keep a local activity timeline |
 | [flutter_pi_exercise_coach](example/flutter_pi_exercise_coach) | Estimate body pose and count squats or curls with a live skeleton overlay |
 | [flutter_pi_plant_monitor](example/flutter_pi_plant_monitor) | Log projected leaf area, growth and leaf colour over time |
+| [flutter_pi_gauge_reader](example/flutter_pi_gauge_reader) | Calibrate a dial by touch, track its needle and plot readings over time |
 | [flutter_pi_quality_inspection](example/flutter_pi_quality_inspection) | Highlight missing or misplaced components against a stored reference |
 
 ### Creative cameras and motion

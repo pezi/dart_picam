@@ -21,6 +21,7 @@ analyzer:
     - example/flutter_pi_colour_inspector/**
     - example/flutter_pi_object_detection/**
     - example/flutter_pi_plant_monitor/**
+    - example/flutter_pi_gauge_reader/**
     - example/flutter_pi_quality_inspection/**
     - example/flutter_pi_exercise_coach/**
     - example/flutter_pi_pet_monitor/**

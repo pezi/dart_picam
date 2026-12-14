@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(picam VERSION 0.3.2 LANGUAGES CXX)
+project(picam VERSION 0.3.3 LANGUAGES CXX)
 
 # libcamera's public headers need C++20 (std::span).
 set(CMAKE_CXX_STANDARD 20)
