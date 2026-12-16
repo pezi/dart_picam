@@ -1,3 +1,10 @@
+## 0.3.5
+
+* Added a migration guide and architecture diagram for existing Flutter
+  `camera` apps that use [camera_picam](https://pub.dev/packages/camera_picam)
+  to run on the Raspberry Pi with flutter-pi.
+* Added a [German guide to all 33 flutter-pi camera apps](https://github.com/pezi/dart_picam/blob/main/example/README.de.md).
+
 ## 0.3.4
 
 * Fixed the missing README header image on pub.dev by linking directly to

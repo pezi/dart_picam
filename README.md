@@ -42,6 +42,36 @@ Future<void> main() async {
 }
 ```
 
+## 📷 camera_picam for existing Flutter camera apps
+
+Already using Flutter’s [camera](https://pub.dev/packages/camera) plugin?
+You can keep your `CameraController`, `CameraPreview`, photo and video code
+when you move your app to [flutter-pi](https://github.com/ardera/flutter-pi).
+Keep `camera` in your dependencies and add `camera_picam` to your project.
+
+```bash
+flutter pub add camera_picam
+```
+
+Flutter automatically registers [camera_picam](https://pub.dev/packages/camera_picam)
+as the Linux implementation of `camera`. It uses `dart_picam` to access Pi
+cameras and USB webcams. The official `camera` 0.12.2 example ran on a Pi 3
+and a Pi 4 with its Dart sources unchanged.
+
+![CameraController and CameraPreview use camera_picam on Linux, which calls dart_picam to reach libcamera.](https://raw.githubusercontent.com/pezi/camera_picam/main/images/camera-stack.svg)
+
+Build `libpicam.so` on the Pi using the installation steps below. Build your
+app with [flutterpi_tool](https://pub.dev/packages/flutterpi_tool), then copy
+the app to the Pi and place `libpicam.so` next to the `flutter-pi` executable.
+See the [example deployment script](https://github.com/pezi/camera_picam/blob/main/example/deploy.sh).
+
+**Porting from a phone?** The preview is landscape and `startImageStream()`
+delivers single-plane BGRA8888 frames, even if you request YUV420. Check the
+[supported features and limitations](https://pub.dev/packages/camera_picam#what-works)
+if your app processes frames, uses flash or pauses video recordings. Other
+plugins need their own flutter-pi support. For example, the official demo
+could record video but could not play it back with `video_player`.
+
 ## 🏗 Installation
 
 Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
@@ -322,6 +352,8 @@ less to offer: in the camera controls (no exposure report, colour gains or
 zoom) and in the time lapse with the C270 (2.6 s for a photo).
 
 ## 🍓 flutter-pi
+
+[Deutsch · Alle 33 Kamera-Apps im Überblick](https://github.com/pezi/dart_picam/blob/main/example/README.de.md)
 
 [example/flutter_pi_camera](example/flutter_pi_camera) is a Flutter app with
 a live preview, photo and record buttons. Its `PicamPreview` widget turns
