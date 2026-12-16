@@ -17,7 +17,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 /// The ABI version these bindings were written for (PICAM_ABI_VERSION).
-const int picamAbiVersion = 2;
+const int picamAbiVersion = 3;
 
 /// PICAM_OK
 const int picamOk = 0;
@@ -35,6 +35,8 @@ const int picamEventError = 2;
 const int picamStateConfigured = 1;
 const int picamStateRunning = 2;
 const int picamStateRecording = 4;
+const int picamStateRecordingPaused = 8;
+const int picamStateHasVideo = 16;
 
 /// Opaque `picam_t`.
 final class PicamHandle extends Opaque {}
@@ -327,6 +329,10 @@ class PicamBindings {
         startRecording =
             library.lookupFunction<_StartRecordingN, _StartRecordingD>(
                 'picam_start_recording'),
+        pauseRecording = library
+            .lookupFunction<_IntHandleN, _IntHandleD>('picam_pause_recording'),
+        resumeRecording = library
+            .lookupFunction<_IntHandleN, _IntHandleD>('picam_resume_recording'),
         stopRecording =
             library.lookupFunction<_StopRecordingN, _StopRecordingD>(
                 'picam_stop_recording'),
@@ -420,6 +426,9 @@ class PicamBindings {
   // int32_t picam_start_recording(picam_t *h, const char *path,
   //                               const picam_video_opts_t *opts);
   final _StartRecordingD startRecording;
+
+  final _IntHandleD pauseRecording;
+  final _IntHandleD resumeRecording;
 
   // int32_t picam_stop_recording(picam_t *h, picam_recording_stats_t *out);
   final _StopRecordingD stopRecording;

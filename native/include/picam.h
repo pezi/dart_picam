@@ -30,8 +30,8 @@ extern "C" {
 #define PICAM_API
 #endif
 
-/* Bumped whenever a struct layout or function signature changes. */
-#define PICAM_ABI_VERSION 2
+/* Bumped when bindings require new symbols or a layout/signature changes. */
+#define PICAM_ABI_VERSION 3
 
 typedef struct picam_handle picam_t;
 
@@ -97,15 +97,16 @@ enum {
 	PICAM_CTRL_AF_MODE = 18,          /* 1 value, 0 manual, 1 auto, 2 continuous */
 	PICAM_CTRL_LENS_POSITION = 19,    /* 1 value, dioptres                    */
 	PICAM_CTRL_AF_TRIGGER = 20,       /* 1 value, 0 start, 1 cancel (not sticky) */
-	PICAM_CTRL_ZOOM = 21              /* 1 value >= 1, centre of the image;
+	PICAM_CTRL_ZOOM = 21,             /* 1 value >= 1, centre of the image;
 	                                   * replaces PICAM_CTRL_SCALER_CROP       */
+	PICAM_CTRL_AF_POINT = 22          /* normalised x,y in the image, or one 0 to reset */
 };
 
 /* ---- global ------------------------------------------------------------- */
 
 /* PICAM_ABI_VERSION the library was built with. */
 PICAM_API int32_t picam_abi_version(void);
-/* Version of libpicam, for example "0.3.5". */
+/* Version of libpicam, for example "0.4.0". */
 PICAM_API const char *picam_version(void);
 /* Version of the libcamera library in use. */
 PICAM_API const char *picam_libcamera_version(void);
@@ -183,7 +184,8 @@ PICAM_API int32_t picam_configure(picam_t *h, picam_config_t *cfg);
 PICAM_API int32_t picam_start(picam_t *h);
 /* Stops the camera. An active recording is finished first. */
 PICAM_API int32_t picam_stop(picam_t *h);
-/* out: bit 0 = configured, bit 1 = running, bit 2 = recording. */
+/* out: bit 0 = configured, bit 1 = running, bit 2 = recording,
+ * bit 3 = recording paused, bit 4 = recording has encoded video. */
 PICAM_API int32_t picam_get_state(picam_t *h, int32_t *out);
 
 /* ---- controls and metadata ---------------------------------------------- */
@@ -226,7 +228,8 @@ typedef struct {
 /*
  * Captures a JPEG. If the camera is not already running a matching still
  * configuration, it is switched to one, and switched back afterwards when
- * `restore` is set. Not possible while recording.
+ * `restore` is set. During recording (also paused) a live frame is captured
+ * at video resolution. Both dimensions must be zero or match the video.
  */
 PICAM_API int32_t picam_capture_jpeg_file(picam_t *h, const char *path, const picam_still_opts_t *opts);
 /* As above, into memory. Release `*data` with picam_free(). */
@@ -286,6 +289,9 @@ typedef struct {
  * picture by the time stamps of both.
  */
 PICAM_API int32_t picam_start_recording(picam_t *h, const char *path, const picam_video_opts_t *opts);
+/* These keep the camera running. Paused time is omitted from both tracks. */
+PICAM_API int32_t picam_pause_recording(picam_t *h);
+PICAM_API int32_t picam_resume_recording(picam_t *h);
 /* Blocking: flushes the encoder and finalises the file. `out` may be NULL. */
 PICAM_API int32_t picam_stop_recording(picam_t *h, picam_recording_stats_t *out);
 

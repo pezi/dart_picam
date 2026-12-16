@@ -254,6 +254,7 @@ bool Mp4Sink::write(const uint8_t *data, size_t size, int64_t timestamp_us, bool
 
 	scratch_.clear();
 	bool has_idr = false;
+	bool has_slice = false;
 	for (const NalUnit &nal : split_annexb(data, size)) {
 		switch (nal.type()) {
 		case 7: /* SPS */
@@ -268,6 +269,9 @@ bool Mp4Sink::write(const uint8_t *data, size_t size, int64_t timestamp_us, bool
 			continue;
 		case 5:
 			has_idr = true;
+			[[fallthrough]];
+		case 1:
+			has_slice = true;
 			break;
 		default:
 			break;
@@ -278,7 +282,7 @@ bool Mp4Sink::write(const uint8_t *data, size_t size, int64_t timestamp_us, bool
 		scratch_.insert(scratch_.end(), len, len + 4);
 		scratch_.insert(scratch_.end(), nal.data, nal.data + nal.size);
 	}
-	if (scratch_.empty())
+	if (!has_slice)
 		return true; /* parameter sets only */
 
 	Sample s;

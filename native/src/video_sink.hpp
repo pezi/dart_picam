@@ -31,6 +31,8 @@ public:
 	virtual bool writeAudio(const uint8_t *data, size_t size, uint32_t samples) { return false; }
 	/* Finalises the file. Must be called exactly once. */
 	virtual bool finish() = 0;
+	/* On the video writer thread, after a successful write. */
+	virtual bool hasPicture() const = 0;
 	const std::string &error() const { return error_; }
 	uint64_t bytesWritten() const { return bytes_; }
 
@@ -47,6 +49,7 @@ public:
 	bool open(const std::string &path);
 	bool write(const uint8_t *data, size_t size, int64_t timestamp_us, bool keyframe) override;
 	bool finish() override;
+	bool hasPicture() const override { return has_picture_; }
 
 private:
 	FILE *file_ = nullptr;
@@ -72,6 +75,7 @@ public:
 	void enableAudio(int channels, int pre_skip);
 	bool write(const uint8_t *data, size_t size, int64_t timestamp_us, bool keyframe) override;
 	bool writeAudio(const uint8_t *data, size_t size, uint32_t samples) override;
+	bool hasPicture() const override { return !samples_.empty(); }
 	bool finish() override;
 
 private:

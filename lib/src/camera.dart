@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' show Rectangle;
 import 'dart:typed_data';
@@ -40,6 +41,7 @@ const int _ctrlAfMode = 18;
 const int _ctrlLensPosition = 19;
 const int _ctrlAfTrigger = 20;
 const int _ctrlZoom = 21;
+const int _ctrlAfPoint = 22;
 
 // ---------------------------------------------------------------------------
 // Blocking native calls run in a short lived helper isolate, so the calling
@@ -56,6 +58,8 @@ enum _Op {
   captureFile,
   captureBytes,
   startRecording,
+  pauseRecording,
+  resumeRecording,
   stopRecording,
   close,
 }
@@ -234,6 +238,10 @@ _Response _execute(_Request r) {
         calloc.free(opts);
         calloc.free(path);
       }
+    case _Op.pauseRecording:
+      response.code = b.pauseRecording(h);
+    case _Op.resumeRecording:
+      response.code = b.resumeRecording(h);
     case _Op.stopRecording:
       final stats = calloc<PicamRecordingStats>();
       try {
@@ -391,6 +399,12 @@ class PiCamera {
 
   /// Whether a recording is in progress.
   bool get isRecording => _state & picamStateRecording != 0;
+
+  /// Whether [pauseRecording] has suspended the current recording.
+  bool get isRecordingPaused => _state & picamStateRecordingPaused != 0;
+
+  /// Whether the active recording has written at least one video frame.
+  bool get recordingHasFrames => _state & picamStateHasVideo != 0;
 
   /// The configuration in use, with the sizes libcamera actually chose, or
   /// `null` before the first configuration.
@@ -557,7 +571,10 @@ class PiCamera {
   /// By default the photo has the full resolution of the sensor; [size]
   /// selects a smaller one. The camera waits up to [settleTimeout] for the
   /// auto exposure to settle. A running preview pauses for the capture and
-  /// continues afterwards. Not possible while recording.
+  /// continues afterwards. During a recording (even while paused), this
+  /// instead saves a live frame without stopping the video. Omit [size]
+  /// or specify the actual video resolution. Other sizes fail with
+  /// [PicamErrorCode.busy].
   Future<String> takePhoto(
     String path, {
     Resolution? size,
@@ -567,6 +584,14 @@ class PiCamera {
       _synchronized(() async {
         _check();
         await _prepareStill(size);
+        final recording = _recordingPath;
+        if (recording != null &&
+            (p.equals(p.absolute(path), p.absolute(recording)) ||
+                (await File(path).exists() &&
+                    await FileSystemEntity.identical(path, recording)))) {
+          throw PicamException(PicamErrorCode.busy,
+              'cannot overwrite the recording with a photo');
+        }
         await _run(_request(_Op.captureFile)
           ..path = path
           ..width = size?.width ?? 0
@@ -781,7 +806,22 @@ class PiCamera {
         return ++_recordingId;
       });
 
-  /// Stops the recording and finishes the file.
+  /// Suspends video and audio while the live preview continues. Calling
+  /// this again while paused has no effect. Stopping a recording before
+  /// its first frame fails, so check [recordingHasFrames] for short clips.
+  Future<void> pauseRecording() => _synchronized(() async {
+        _check();
+        await _run(_request(_Op.pauseRecording));
+      });
+
+  /// Continues the current recording in the same file, omitting paused
+  /// time. Calling this when already recording normally has no effect.
+  Future<void> resumeRecording() => _synchronized(() async {
+        _check();
+        await _run(_request(_Op.resumeRecording));
+      });
+
+  /// Stops the recording and finishes the file, even when paused.
   Future<RecordingStats> stopRecording() => _stopRecording(null);
 
   /// Stops the recording; with [id] only when it is still that one.
@@ -819,7 +859,8 @@ class PiCamera {
         );
       });
 
-  /// Records a video of the given [duration]. See [startRecording].
+  /// Records for [duration] of wall-clock time, including any pauses.
+  /// See [startRecording].
   ///
   /// It stops only the recording it started. If that one was stopped
   /// earlier, by [stopRecording] or [stop], the future completes with a
@@ -1189,6 +1230,20 @@ class PiCamera {
   /// Lens position in dioptres (1 / distance in metres) for
   /// [AutofocusMode.manual]; 0 focuses to infinity.
   set lensPosition(double value) => _setControl(_ctrlLensPosition, [value]);
+
+  /// Sets the autofocus region around a point in the displayed image.
+  /// Coordinates run from 0 to 1 from the top left. This respects zoom,
+  /// crop and flips. Requires [CameraInfo.supportsFocusPoint]. Use
+  /// [AutofocusMode.continuous] or call [triggerAutofocus] in auto mode.
+  void setFocusPoint(double x, double y) {
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+      throw ArgumentError('focus coordinates must be between 0 and 1');
+    }
+    _setControl(_ctrlAfPoint, [x, y]);
+  }
+
+  /// Restores the default autofocus metering region.
+  void resetFocusPoint() => _setControl(_ctrlAfPoint, [0]);
 
   /// Starts one autofocus run in [AutofocusMode.auto].
   void triggerAutofocus() => _setControl(_ctrlAfTrigger, [0]);

@@ -224,6 +224,10 @@ class CameraInfo {
   /// Whether the camera has autofocus.
   bool get hasAutofocus => supports('AfMode');
 
+  /// Whether this camera can autofocus on a selected region.
+  bool get supportsFocusPoint =>
+      hasAutofocus && supports('AfMetering') && supports('AfWindows');
+
   @override
   String toString() {
     final buffer = StringBuffer('$index: ${model ?? 'camera'}');

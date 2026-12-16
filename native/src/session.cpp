@@ -19,6 +19,7 @@
 
 #include <sys/mman.h>
 
+#include "focus_window.hpp"
 #include "jpeg_encoder.hpp"
 
 using namespace libcamera;
@@ -327,7 +328,12 @@ int Session::close()
 int Session::state()
 {
 	std::lock_guard<std::mutex> lock(api_mutex_);
-	return (configured_ ? 1 : 0) | (running_ ? 2 : 0) | (recording_ ? 4 : 0);
+	int state = (configured_ ? 1 : 0) | (running_ ? 2 : 0);
+	if (recording_) {
+		std::lock_guard<std::mutex> rec(record_mutex_);
+		state |= 4 | (record_clock_.paused() ? 8 : 0) | (record_frames_ > 0 ? 16 : 0);
+	}
+	return state;
 }
 
 /* ---- Session: configuration ---------------------------------------------- */
@@ -450,6 +456,8 @@ int Session::configureLocked(picam_config_t *c)
 		/* the crop of this configuration, the base for PICAM_CTRL_ZOOM */
 		std::lock_guard<std::mutex> ctl(control_mutex_);
 		default_crop_ = Rectangle();
+		focus_hflip_ = c->hflip != 0;
+		focus_vflip_ = c->vflip != 0;
 		const ControlInfoMap &info = camera_->controls();
 		auto crop = info.find(&controls::ScalerCrop);
 		if (crop != info.end() && crop->second.def().type() == ControlTypeRectangle)
@@ -888,7 +896,7 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arriv
 
 	{
 		std::lock_guard<std::mutex> lock(record_mutex_);
-		if (recording_ && encoder_) {
+		if (recording_ && encoder_ && !record_clock_.paused()) {
 			auto it = mapped_.find(buffer);
 			if (it != mapped_.end()) {
 				int64_t ts = static_cast<int64_t>(buffer->metadata().timestamp);
@@ -902,9 +910,9 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arriv
 				 * begin with a still picture, and its sound would start apart
 				 * from it.
 				 */
-				bool stale = false;
-				if (record_base_ns_ < 0) {
-					int64_t real = frame_time_to_boottime(ts);
+				int64_t real = frame_time_to_boottime(ts);
+				bool stale = real < record_clock_.resumed_at;
+				if (!stale && record_clock_.origin < 0) {
 					bool old = (software_ || audio_) && arrival_ns - real > flowing_ns;
 					bool paused = software_ && flowing_frames_ < 5;
 					/* a camera that never gets there is recorded as it is */
@@ -915,13 +923,14 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arriv
 						stale = old;
 					else if (old)
 						real = arrival_ns;
-					if (!stale && audio_)
-						audio_->setVideoStart(real);
+					if (!stale) {
+						record_clock_.origin = real;
+						if (audio_)
+							audio_->setClock(record_clock_);
+					}
 				}
 				if (!stale) {
-					if (record_base_ns_ < 0)
-						record_base_ns_ = ts;
-					int64_t ts_us = (ts - record_base_ns_) / 1000;
+					int64_t ts_us = (real - record_clock_.origin) / 1000;
 					VideoFrame frame;
 					bool queued = false;
 					if (soft) {
@@ -1266,6 +1275,34 @@ int Session::translateControl(ControlList &out, int id, const std::vector<double
 		out.set(controls::FrameDurationLimits, std::span<const int64_t, 2>(limits));
 		return PICAM_OK;
 	}
+	case PICAM_CTRL_AF_POINT: {
+		if (!supported(controls::AfMode) || !supported(controls::AfMetering) || !supported(controls::AfWindows))
+			return fail(PICAM_ERR_UNSUPPORTED, "this camera has no autofocus windows");
+		if (need(1) && v[0] == 0) {
+			out.set(controls::AfMetering, static_cast<int32_t>(controls::AfMeteringAuto));
+			return PICAM_OK;
+		}
+		if (!need(2) || !(v[0] >= 0 && v[0] <= 1 && v[1] >= 0 && v[1] <= 1))
+			return fail(PICAM_ERR_INVALID_ARG, "focus point must be in the unit square");
+
+		/* Recompute from the sticky crop even when it has already been
+		 * delivered to the camera. All these controls use sensor pixels. */
+		ControlList crop(controls::controls);
+		for (int key : { PICAM_CTRL_SCALER_CROP, PICAM_CTRL_ZOOM }) {
+			auto it = control_values_.find(key);
+			if (it != control_values_.end())
+				translateControl(crop, key, it->second);
+		}
+		Rectangle area = crop.get(controls::ScalerCrop).value_or(default_crop_);
+		if (area.isNull())
+			return PICAM_OK; /* computed again when the camera starts */
+		std::array<Rectangle, 1> windows{
+			focus_window(area, v[0], v[1], focus_hflip_, focus_vflip_)
+		};
+		out.set(controls::AfWindows, std::span<const Rectangle>(windows));
+		out.set(controls::AfMetering, static_cast<int32_t>(controls::AfMeteringWindows));
+		return PICAM_OK;
+	}
 	case PICAM_CTRL_AF_MODE:
 		if (!need(1))
 			return fail(PICAM_ERR_INVALID_ARG, "AF mode takes one value");
@@ -1328,6 +1365,11 @@ int Session::setControl(int id, const double *values, int count)
 	if (id == PICAM_CTRL_SCALER_CROP)
 		control_values_.erase(PICAM_CTRL_ZOOM);
 	control_values_[id] = v;
+	if (id == PICAM_CTRL_ZOOM || id == PICAM_CTRL_SCALER_CROP) {
+		auto point = control_values_.find(PICAM_CTRL_AF_POINT);
+		if (point != control_values_.end())
+			translateControl(pending_, PICAM_CTRL_AF_POINT, point->second);
+	}
 	if (id == PICAM_CTRL_EXPOSURE_TIME_US)
 		manual_exposure_ = v[0] > 0;
 	if (id == PICAM_CTRL_ANALOGUE_GAIN)
@@ -1397,8 +1439,6 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 		return fail(PICAM_ERR_INVALID_ARG, "invalid arguments");
 	*data = nullptr;
 	*size = 0;
-	if (recording_)
-		return fail(PICAM_ERR_BUSY, "cannot capture a still while recording");
 
 	uint32_t width = opts ? opts->width : 0;
 	uint32_t height = opts ? opts->height : 0;
@@ -1411,8 +1451,10 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 	picam_config_t previous = current_;
 
 	/* already running a suitable still configuration? */
-	bool direct = running_ && current_.use_case == PICAM_USE_STILL &&
-		      ((width == 0 && height == 0) || (width == main_.width && height == main_.height));
+	bool matches = (!width && !height) || (width == main_.width && height == main_.height);
+	if (recording_ && !matches)
+		return fail(PICAM_ERR_BUSY, "a snapshot must match the video resolution");
+	bool direct = recording_ || (running_ && current_.use_case == PICAM_USE_STILL && matches);
 
 	int result = PICAM_OK;
 	/* handed out at the very end, when nothing can fail any more */
@@ -1437,7 +1479,7 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 
 	if (result == PICAM_OK) {
 		std::shared_ptr<I420Buffer> soft;
-		std::shared_ptr<CompletedRequest> cr = waitStill(settle_ms, &soft);
+		std::shared_ptr<CompletedRequest> cr = waitStill(recording_ ? 0 : settle_ms, &soft);
 		const uint8_t *y = nullptr, *u = nullptr, *v = nullptr;
 		if (soft) {
 			y = soft->y();
@@ -1633,7 +1675,7 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	record_last_us_ = -1;
 	record_failed_ = false;
 	record_encoder_failed_ = false;
-	record_base_ns_ = -1;
+	record_clock_ = {};
 	record_fresh_deadline_ns_ = boottime_ns() + 3000000000LL;
 
 	std::unique_ptr<VideoEncoder> encoder;
@@ -1660,6 +1702,9 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 				postEvent(PICAM_EVENT_ERROR, PICAM_ERR_IO);
 				return;
 			}
+			/* The hardware encoder can deliver SPS/PPS separately. */
+			if (!sink_->hasPicture())
+				return;
 			record_frames_++;
 			if (record_first_us_ < 0)
 				record_first_us_ = timestamp_us;
@@ -1678,6 +1723,18 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 	encoder_ = std::move(encoder);
 	audio_ = std::move(audio);
 	recording_ = true;
+	return PICAM_OK;
+}
+
+int Session::setRecordingPaused(bool paused)
+{
+	std::lock_guard<std::mutex> lock(api_mutex_);
+	if (closed_ || !recording_)
+		return fail(PICAM_ERR_STATE, "no recording is in progress");
+	std::lock_guard<std::mutex> rec(record_mutex_);
+	record_clock_.setPaused(paused, boottime_ns());
+	if (audio_)
+		audio_->setClock(record_clock_);
 	return PICAM_OK;
 }
 

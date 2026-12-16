@@ -29,6 +29,16 @@ void main() {
   group('CameraInfo.fromJson', () {
     final info = CameraInfo.fromJson(_json);
 
+    test('point focus requires both window and metering controls', () {
+      expect(info.supportsFocusPoint, isFalse);
+      CameraInfo withFocus(String controls) => CameraInfo.fromJson(
+          '{"index":0,"id":"af","controls":{"AfMode":{},$controls}}');
+      expect(withFocus('"AfMetering":{}').supportsFocusPoint, isFalse);
+      expect(withFocus('"AfWindows":{}').supportsFocusPoint, isFalse);
+      expect(withFocus('"AfWindows":{},"AfMetering":{}').supportsFocusPoint,
+          isTrue);
+    });
+
     test('basic fields', () {
       expect(info.index, 0);
       expect(info.id, '/base/soc/i2c0mux/i2c@1/ov5647@36');

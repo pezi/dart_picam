@@ -48,6 +48,31 @@ int64_t boottime_ns();
  */
 int64_t frame_time_to_boottime(int64_t timestamp_ns);
 
+/* BOOTTIME clock shared by the two tracks. The session owns it and sends
+ * snapshots to the audio thread on the first frame and at each transition.
+ * Moving the origin on resume removes the pause without restarting codecs. */
+struct RecordingClock {
+	int64_t origin = -1;
+	int64_t paused_at = -1;
+	int64_t resumed_at = -1;
+
+	bool paused() const { return paused_at >= 0; }
+
+	void setPaused(bool pause, int64_t now)
+	{
+		if (pause == paused())
+			return;
+		if (pause) {
+			paused_at = now;
+		} else {
+			if (origin >= 0)
+				origin += now - paused_at;
+			resumed_at = now;
+			paused_at = -1;
+		}
+	}
+};
+
 struct AudioParams {
 	std::string device;
 	int channels = 0; /* 0 = mono      */
@@ -57,7 +82,7 @@ struct AudioParams {
 /*
  * Reads a microphone and delivers Opus packets of kAudioFrame samples. The
  * device is opened by start(), but packets are only delivered once
- * setVideoStart() has told when the first frame of the video was taken; the
+ * setClock() has told when the first frame of the video was taken; the
  * sound track then begins at that moment, from sound kept in the meantime.
  */
 class AudioRecorder
@@ -75,7 +100,7 @@ public:
 	 * microphone stops delivering sound during the recording.
 	 */
 	bool start(const AudioParams &params, PacketFn fn, FailureFn on_failure, std::string &error);
-	void setVideoStart(int64_t boottime_ns);
+	void setClock(const RecordingClock &clock);
 	void stop();
 
 	int channels() const;

@@ -22,15 +22,18 @@ int main()
 
 	assert(sink.open("/dev/null"));
 	assert(sink.write(headers, sizeof(headers), 0, false));
+	assert(!sink.hasPicture());
 	assert(!sink.finish());
 	assert(sink.error() == "no video data was recorded");
 
 	assert(sink.open("/dev/null"));
 	assert(sink.write(headers, sizeof(headers), 0, false));
 	assert(sink.write(first_slice, sizeof(first_slice), 0, true));
+	assert(sink.hasPicture());
 	assert(sink.finish());
 
 	assert(sink.open("/dev/null"));
 	assert(sink.write(later_slice, sizeof(later_slice), 0, true));
+	assert(!sink.hasPicture());
 	assert(!sink.finish());
 }

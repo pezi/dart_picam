@@ -213,7 +213,7 @@ struct AudioRecorder::Impl {
 	FailureFn on_failure;
 	std::thread thread;
 	std::atomic<bool> stop{ false };
-	std::atomic<int64_t> video_start{ -1 };
+	RecordingClock clock; /* guarded by mutex */
 	std::atomic<uint64_t> samples{ 0 };
 	std::atomic<uint64_t> gaps{ 0 };
 	mutable std::mutex mutex;
@@ -262,6 +262,7 @@ void AudioRecorder::Impl::run()
 	int64_t produced = 0;    /* samples put into the track, silence included */
 	int64_t trim = 0;        /* samples still to leave out, the track is ahead */
 	int idle_ms = 0;
+	int64_t last_resume = -1;
 
 	while (!stop) {
 		/* never wait long, so that stop() is not held up by a silent device */
@@ -300,28 +301,54 @@ void AudioRecorder::Impl::run()
 			delay = 0;
 		int64_t chunk_ns = boottime_ns() - (static_cast<int64_t>(n) + delay) * 1000000000LL / kAudioRate;
 
-		int64_t start = video_start;
+		RecordingClock timeline;
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			timeline = clock;
+		}
+		if (timeline.paused()) {
+			pre_roll.clear();
+			continue; /* keep draining ALSA, without feeding Opus */
+		}
+		/* A queued chunk may straddle resume. Discard its paused prefix.
+		 * Re-align to the adjusted video clock once, even for brief pauses
+		 * that passed entirely between two reads. Keep partial Opus packets. */
+		if (last_resume != timeline.resumed_at) {
+			pre_roll.clear();
+			trim = 0;
+			synced = false;
+			last_resume = timeline.resumed_at;
+		}
+		int64_t skipped = 0;
+		if (chunk_ns < timeline.resumed_at) {
+			skipped = ((timeline.resumed_at - chunk_ns) * kAudioRate + 999999999LL) / 1000000000LL;
+			if (skipped >= n)
+				continue;
+			n -= skipped;
+			chunk_ns += skipped * 1000000000LL / kAudioRate;
+		}
+		const int16_t *data = chunk.data() + skipped * channels;
+		int64_t start = timeline.origin;
 		if (start < 0) {
 			/* the video has not begun: keep the most recent sound for its start */
-			pre_roll.insert(pre_roll.end(), chunk.data(), chunk.data() + n * channels);
+			pre_roll.insert(pre_roll.end(), data, data + n * channels);
 			size_t limit = pre_roll_frames * channels;
 			if (pre_roll.size() > limit)
 				pre_roll.erase(pre_roll.begin(), pre_roll.end() - limit);
 			continue;
 		}
 
-		const int16_t *data = chunk.data();
 		int64_t count = n;
 		int64_t silence = 0;
 		if (!synced) {
 			/* the kept sound and this chunk are one span, ending now */
 			int64_t kept = static_cast<int64_t>(pre_roll.size() / channels);
-			pre_roll.insert(pre_roll.end(), chunk.data(), chunk.data() + n * channels);
+			pre_roll.insert(pre_roll.end(), data, data + n * channels);
 			data = pre_roll.data();
 			count = kept + n;
 			int64_t span_ns = chunk_ns - kept * 1000000000LL / kAudioRate;
 			/* its position on the time line of the video, in samples */
-			int64_t position = (span_ns - start) / 1000 * kAudioRate / 1000000;
+			int64_t position = (span_ns - start) / 1000 * kAudioRate / 1000000 - produced;
 			if (position + count <= 0) {
 				pre_roll.clear();
 				continue; /* all of it is older than the first frame */
@@ -471,7 +498,7 @@ bool AudioRecorder::start(const AudioParams &params, PacketFn fn, FailureFn on_f
 	d.fn = std::move(fn);
 	d.on_failure = std::move(on_failure);
 	d.stop = false;
-	d.video_start = -1;
+	d.clock = {};
 	d.samples = 0;
 	d.gaps = 0;
 	d.failure.clear();
@@ -479,9 +506,10 @@ bool AudioRecorder::start(const AudioParams &params, PacketFn fn, FailureFn on_f
 	return true;
 }
 
-void AudioRecorder::setVideoStart(int64_t boottime)
+void AudioRecorder::setClock(const RecordingClock &clock)
 {
-	impl_->video_start = boottime;
+	std::lock_guard<std::mutex> lock(impl_->mutex);
+	impl_->clock = clock;
 }
 
 void AudioRecorder::stop()
@@ -543,7 +571,7 @@ bool AudioRecorder::start(const AudioParams &, PacketFn, FailureFn, std::string 
 	return false;
 }
 
-void AudioRecorder::setVideoStart(int64_t) {}
+void AudioRecorder::setClock(const RecordingClock &) {}
 void AudioRecorder::stop() {}
 int AudioRecorder::channels() const { return 0; }
 int AudioRecorder::preSkip() const { return 0; }

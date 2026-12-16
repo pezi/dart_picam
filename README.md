@@ -68,13 +68,18 @@ See the [example deployment script](https://github.com/pezi/camera_picam/blob/ma
 **Porting from a phone?** The preview is landscape and `startImageStream()`
 delivers single-plane BGRA8888 frames, even if you request YUV420. Check the
 [supported features and limitations](https://pub.dev/packages/camera_picam#what-works)
-if your app processes frames, uses flash or pauses video recordings. Other
+if your app processes frames, uses flash or selects a focus point. Other
 plugins need their own flutter-pi support. For example, the official demo
 could record video but could not play it back with `video_player`.
 
 ## 🏗 Installation
 
 Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
+
+**Upgrading to 0.4.0?** Rebuild `libpicam.so` for ABI 3 using step 3 below
+and replace the library in each updated app bundle. Flutter apps using the
+`camera` plugin need [camera_picam 0.2.0](https://pub.dev/packages/camera_picam)
+for the new recording and focus controls.
 
 1. Install the build tools and the libcamera headers:
 
@@ -192,6 +197,31 @@ await camera.stopRecording();
 stays usable when the program is killed, and can be put into a container
 later (`ffmpeg -framerate 30 -i long.h264 -c copy long.mp4`).
 
+### Pause, resume and take snapshots
+
+```dart
+await camera.startRecording('clip.mp4', size: Resolution.hd);
+// Once camera.recordingHasFrames is true, the clip has video to save.
+await Future<void>.delayed(const Duration(seconds: 3));
+await camera.takePhoto('snapshot.jpg');
+await camera.pauseRecording();
+// The live preview continues. A snapshot here captures the current scene.
+await Future<void>.delayed(const Duration(seconds: 2));
+await camera.resumeRecording();
+await Future<void>.delayed(const Duration(seconds: 3));
+final stats = await camera.stopRecording();
+```
+
+Video and audio omit paused time. `isRecording` stays true while
+`isRecordingPaused` is true. You can stop while paused. A recording
+needs at least one encoded frame to finish, so check `recordingHasFrames`
+before pausing a very short clip. The timer in `recordVideo()` includes
+paused time.
+
+During recording, `takePhoto()` and `capturePhoto()` use the actual video
+resolution. Omit `size` to accept it. Requesting another size fails with
+`PicamErrorCode.busy` and leaves the recording running.
+
 ### Hardware and software encoder
 
 The Raspberry Pi 4 and earlier models encode H.264 in hardware, with almost
@@ -287,6 +317,19 @@ print(camera.metadata);   // exposure, gain, lux, colour temperature of the last
 
 Controls keep their values when the camera switches between preview, photo
 and video.
+
+On cameras with autofocus windows, such as Camera Module 3, select a point
+in the displayed image. Coordinates run from 0 to 1 from the top left.
+The focus region follows zoom, crop and flips.
+
+```dart
+if (camera.info.supportsFocusPoint) {
+  camera.autofocusMode = AutofocusMode.continuous;
+  camera.setFocusPoint(0.75, 0.25);
+  // Later, restore automatic region selection.
+  camera.resetFocusPoint();
+}
+```
 
 ### Live stream
 
@@ -455,8 +498,8 @@ They share [picam_demo_kit](example/picam_demo_kit).
 * All blocking camera operations (configure, start, capture, stop) run in a
   short lived helper isolate, so the calling isolate stays responsive. The
   native library is thread safe and a camera can be used from any isolate.
-* Photos use a full resolution still configuration. If a preview is running,
-  the camera switches mode for the capture and back afterwards.
+* Photos normally use a still configuration. During recording, the camera
+  encodes a live video frame as JPEG without switching modes.
 * Videos use two streams: the main stream goes straight to the hardware
   encoder as a DMABUF (no copy), a second small stream is converted to RGBA
   with NEON for `frames()`.
@@ -475,7 +518,7 @@ They share [picam_demo_kit](example/picam_demo_kit).
   and the frame stream do not depend on it.
 * The Raspberry Pi 5 is untested: the package has only been run on a
   Raspberry Pi 3 and 4.
-* A full resolution photo is not possible while recording.
+* Snapshots during recording are limited to the video resolution.
 * `greyscale` (`saturation = 0`) is not perfectly grey with a Pi camera on
   a Raspberry Pi 3 or 4: the image processor delivers both colour planes
   as 127 instead of 128, which leaves green 3 of 255 above red and blue in
@@ -497,6 +540,10 @@ dart test -t hardware --concurrency=1
 
 `test/hardware/webcam_test.dart` runs against the first USB webcam and is
 skipped without one.
+
+`test/hardware/recording_controls_test.dart` checks each attached camera
+for pause and resume, snapshots, audio timing when a microphone is available
+and focus point support.
 
 `native/build/picam_cli` exercises the C ABI without Dart
 (`picam_cli info | still | frames | video | mics`, `--camera N` for another

@@ -155,6 +155,7 @@ public:
 	int captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_t *size);
 
 	int startRecording(const char *path, const picam_video_opts_t *opts);
+	int setRecordingPaused(bool paused);
 	int stopRecording(picam_recording_stats_t *out);
 
 	int setEventCallback(picam_event_cb cb, int64_t user_data);
@@ -251,6 +252,7 @@ private:
 	std::mutex control_mutex_;
 	std::map<int, std::vector<double>> control_values_; /* sticky, by PICAM_CTRL_* */
 	libcamera::ControlList pending_;                    /* for the next request   */
+	bool focus_hflip_ = false, focus_vflip_ = false;
 	int crop_origin_x_ = 0; /* first active pixel of the sensor */
 	int crop_origin_y_ = 0;
 	libcamera::Rectangle default_crop_; /* of the configuration, native coordinates */
@@ -289,7 +291,7 @@ private:
 	std::atomic<uint64_t> record_frames_{ 0 };
 	std::atomic<int64_t> record_first_us_{ -1 };
 	std::atomic<int64_t> record_last_us_{ -1 };
-	int64_t record_base_ns_ = -1;
+	RecordingClock record_clock_;
 	int64_t record_fresh_deadline_ns_ = 0; /* until then old frames are not recorded */
 	int64_t last_frame_arrival_ns_ = 0;    /* process thread only */
 	int flowing_frames_ = 0;               /* process thread only */

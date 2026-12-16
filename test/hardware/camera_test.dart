@@ -276,7 +276,8 @@ void main() {
       expect(camera.isRecording, isTrue);
       expect(camera.activeConfig!.size, Resolution.hd);
       expect(camera.activeConfig!.previewSize, isNotNull);
-      await expectLater(camera.takePhoto('${out.path}/busy.jpg'),
+      await expectLater(
+          camera.takePhoto('${out.path}/busy.jpg', size: Resolution.vga),
           throwsA(isA<PicamException>()));
       previewFrames = 0;
       await Future<void>.delayed(const Duration(seconds: 3));

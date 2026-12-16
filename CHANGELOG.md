@@ -1,3 +1,22 @@
+## 0.4.0
+
+**Upgrade required.** Run `dart run dart_picam:build_native` on the Pi and
+replace the copy of `libpicam.so` in each updated app bundle. The new
+recording functions require ABI 3.
+
+* Pause and resume a recording in one file. Video and sound omit paused
+  time while the preview continues. Check `isRecordingPaused` and
+  `recordingHasFrames` for the current state.
+* Save a JPEG at video resolution with `takePhoto()` or `capturePhoto()`,
+  including while paused. Leave `size` unset to use the actual frame size.
+* Set and clear the autofocus region on cameras with autofocus windows.
+  Check `CameraInfo.supportsFocusPoint` before using `setFocusPoint()` and
+  `resetFocusPoint()`.
+
+The Pi 4 tests covered both H.264 encoders and audio on a Logitech C270
+and a Microsoft LifeCam HD-3000. Autofocus window placement was tested
+in software. Physical lens movement remains unverified.
+
 ## 0.3.5
 
 * Added a migration guide and architecture diagram for existing Flutter

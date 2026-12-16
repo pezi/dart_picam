@@ -70,7 +70,7 @@ int32_t picam_abi_version(void)
 
 const char *picam_version(void)
 {
-	return "0.3.5";
+	return "0.4.0";
 }
 
 const char *picam_libcamera_version(void)
@@ -282,6 +282,16 @@ int32_t picam_start_recording(picam_t *h, const char *path, const picam_video_op
 	if (opts && opts->struct_size != sizeof(picam_video_opts_t))
 		return global_fail(PICAM_ERR_INVALID_ARG, "invalid picam_video_opts_t");
 	return with_session(h, [&](Session &s) { return s.startRecording(path, opts); });
+}
+
+int32_t picam_pause_recording(picam_t *h)
+{
+	return with_session(h, [](Session &s) { return s.setRecordingPaused(true); });
+}
+
+int32_t picam_resume_recording(picam_t *h)
+{
+	return with_session(h, [](Session &s) { return s.setRecordingPaused(false); });
 }
 
 int32_t picam_stop_recording(picam_t *h, picam_recording_stats_t *out)
