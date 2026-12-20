@@ -68,18 +68,23 @@ See the [example deployment script](https://github.com/pezi/camera_picam/blob/ma
 **Porting from a phone?** The preview is landscape and `startImageStream()`
 delivers single-plane BGRA8888 frames, even if you request YUV420. Check the
 [supported features and limitations](https://pub.dev/packages/camera_picam#what-works)
-if your app processes frames, uses flash or selects a focus point. Other
-plugins need their own flutter-pi support. For example, the official demo
-could record video but could not play it back with `video_player`.
+if your app processes frames, uses flash or selects a focus point.
+
+**Playing back recordings?** flutter-pi supports `video_player` through
+[its GStreamer adapter](https://pub.dev/packages/flutterpi_gstreamer_video_player).
+Register the adapter before creating a player. See the
+[Pi 4 playback setup](https://github.com/pezi/camera_picam#video-playback-on-flutter-pi)
+for the GStreamer packages and H.264 pipeline used in the example.
 
 ## 🏗 Installation
 
 Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
 
-**Upgrading to 0.4.0?** Rebuild `libpicam.so` for ABI 3 using step 3 below
-and replace the library in each updated app bundle. Flutter apps using the
-`camera` plugin need [camera_picam 0.2.0](https://pub.dev/packages/camera_picam)
-for the new recording and focus controls.
+**Upgrading from 0.3.x or earlier?** Rebuild `libpicam.so` for ABI 3 using
+step 3 below and replace the library in each updated app bundle. If you
+already use 0.4.0, you can keep your library for 0.4.1. Flutter apps using
+the `camera` plugin need [camera_picam](https://pub.dev/packages/camera_picam)
+0.2.0 or later for the recording and focus controls.
 
 1. Install the build tools and the libcamera headers:
 
@@ -367,10 +372,12 @@ converts the frames in software. What is different:
   `activeConfig` and the frames tell the size in use. A smaller preview
   beside a recording is scaled in software.
 * **Frame rate.** The camera chooses it; `frameRate` and the `fps` arguments
-  have no effect or are rejected as unsupported. Images above 640x480 are
-  taken as Motion JPEG, because webcams send YUYV of that size only slowly.
-  Many webcams lower the rate in dim light; `v4l2-ctl -d /dev/videoN -c
-  exposure_dynamic_framerate=0` turns that off.
+  have no effect or are rejected as unsupported. For video and preview
+  above 640×480, `dart_picam` prefers Motion JPEG when available. Webcams
+  that only offer YUYV can run more slowly at larger sizes.
+  Many webcams lower the rate in dim light. If the webcam exposes
+  `exposure_dynamic_framerate`, you can disable it with
+  `v4l2-ctl -d /dev/videoN -c exposure_dynamic_framerate=0`.
 * **Start of a recording.** Some webcams (e.g. the Logitech C270) pause
   their picture for one to three seconds right after they were started, or
   when their microphone is switched on. The recording begins when the
@@ -387,12 +394,51 @@ converts the frames in software. What is different:
 
 The example apps open the webcam with `PICAM_DEMO_CAMERA=1`.
 
-Tested with a Microsoft LifeCam HD-3000 and a Logitech C270 on a Raspberry
-Pi 4 (30 fps live picture and recording at 1280x720, with sound), and the
-C270 without sound on a Raspberry Pi 3. The self tests of the example apps
-pass with both webcams on the Raspberry Pi 4, except where a webcam has
-less to offer: in the camera controls (no exposure report, colour gains or
-zoom) and in the time lapse with the C270 (2.6 s for a photo).
+#### Camera comparison on Raspberry Pi 4
+
+These are observed preview rates from separate runs with different lighting.
+The Camera Module 2 is included as a CSI reference. The LifeCam, C270 and
+Trust recorded 720p video with sound from their built-in microphones.
+
+| Camera | Largest photo tested | 720p preview | Notes |
+|---|---|---|---|
+| Camera Module 2 (IMX219) | 3280×2464 | 30 fps | Needs a separate microphone for sound |
+| Microsoft LifeCam HD-3000 | 1280×800 | 7–30 fps | Slowed to 7 fps in dim light |
+| Logitech C270 | 1280×960 | 15–30 fps | Can pause for about 2 s at startup |
+| Trust 17676 (`145f:019f`) | 1920×1080 | 7.5 fps | Also recorded 1080p with sound at 7.5 fps |
+| FriendlyARM / Alcor Micro (`058f:5608`) | 1600×1200 | 10 fps | YUYV only, no microphone |
+
+The **FriendlyARM** webcam appears as `USB 2.0 Camera`. It delivered about
+15 fps at 640×480 despite advertising 30 fps. Direct V4L2 capture gave the
+same result. The Pi 4 hardware encoder recorded 1280×720 at 10 fps and
+1600×1200 at 4.6 fps with no dropped frames in two 12-second clips.
+
+The **Trust 17676** advertises 30 fps over Motion JPEG. At 720p, requesting
+30 fps directly through V4L2 yielded the same 7.5 fps as `dart_picam`.
+In two 12-second recordings at 720p and 1080p, the encoder dropped no frames and
+there were no audio gaps. Audio and video track lengths differed by at most
+8 ms. The webcam had continuous autofocus enabled, but libcamera exposed
+no focus controls. The first preview frame occasionally showed very little
+colour variation, so sample several frames when checking image quality.
+
+**Preview size during recording.** Neither the FriendlyARM nor the Trust
+has a native 640×360 mode. Asking for `frames(size: const Resolution(640, 360))`
+alone gives 352×288. When you start a 720p recording with that listener
+still active, `dart_picam` scales the video to deliver a 640×360 preview.
+To get 640×360 from the first frame, configure both sizes before listening.
+
+```dart
+await camera.configure(const CameraConfig.video(
+  size: Resolution.hd,
+  previewSize: Resolution(640, 360),
+));
+await camera.start();
+```
+
+The LifeCam and C270 also passed the Pi 4 example app self-tests except
+for unsupported camera controls (exposure report, colour gains and zoom)
+and the C270 time-lapse timing check (2.6 s per photo). The C270 was also
+tested without sound on a Raspberry Pi 3.
 
 ## 🍓 flutter-pi
 

@@ -1,3 +1,13 @@
+## 0.4.1
+
+* Fixed USB webcam previews that stayed at a smaller native size when
+  recording started. If the requested preview fits within the video,
+  `frames()` now delivers it at the requested size during recording.
+* Added Raspberry Pi 4 measurements for the FriendlyARM and Trust webcams
+  and documented video playback on flutter-pi.
+
+The preview fix is in Dart. You can keep `libpicam.so` from 0.4.0 (ABI 3).
+
 ## 0.4.0
 
 **Upgrade required.** Run `dart run dart_picam:build_native` on the Pi and

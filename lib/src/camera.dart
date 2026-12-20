@@ -368,7 +368,10 @@ class PiCamera {
   int _recordingId = 0;
   Future<void> _queue = Future<void>.value();
 
-  StreamController<CameraFrame>? _frames;
+  ({
+    StreamController<CameraFrame> controller,
+    Resolution? requestedSize
+  })? _frames;
   NativeCallable<PicamEventCallback>? _callable;
   bool _eventsOn = false;
   final Set<CameraFrame> _outstanding = {};
@@ -709,6 +712,8 @@ class PiCamera {
   /// convention `.h264`) for a raw H.264 stream. Without [size] the video is
   /// 1280 x 720; the hardware encoder takes at most 1920 x 1080. If [frames]
   /// is being listened to, it keeps delivering frames during the recording.
+  /// A USB webcam can scale the video to the requested preview size even
+  /// when the preview alone had to use a smaller native mode.
   ///
   /// With [VideoOptions.audio] the sound of a microphone is recorded into the
   /// MP4 file as well, see [AudioOptions].
@@ -756,6 +761,11 @@ class PiCamera {
           final videoSize = size ?? (isVideo ? active.size! : Resolution.hd);
           var previewSize = active?.previewSize;
           if (_frames != null) {
+            // A standalone USB preview may have fallen back to a native
+            // mode. The video stream can be scaled to the original request.
+            if (info.isUsb) {
+              previewSize = _frames?.requestedSize ?? previewSize;
+            }
             previewSize ??= Resolution.vga;
           } else if (!isVideo) {
             previewSize = null;
@@ -921,9 +931,9 @@ class PiCamera {
       controller.close();
       return;
     }
-    _frames = controller;
+    _frames = (controller: controller, requestedSize: size);
     _synchronized(() async {
-      if (_frames != controller || _disposed) {
+      if (_frames?.controller != controller || _disposed) {
         return; // cancelled in the meantime
       }
       // The native control survives reconfiguration and takes precedence.
@@ -964,7 +974,7 @@ class PiCamera {
       _syncEvents();
       _deliverFrame();
     }).catchError((Object error, StackTrace stack) {
-      if (_frames == controller) {
+      if (_frames?.controller == controller) {
         _frames = null;
         _syncEvents();
         controller.addError(error, stack);
@@ -974,7 +984,7 @@ class PiCamera {
   }
 
   Future<void> _stopStream(StreamController<CameraFrame> controller) {
-    if (_frames != controller) {
+    if (_frames?.controller != controller) {
       return Future<void>.value();
     }
     _frames = null;
@@ -1036,7 +1046,7 @@ class PiCamera {
   }
 
   void _deliverFrame() {
-    final controller = _frames;
+    final controller = _frames?.controller;
     if (_disposed ||
         controller == null ||
         controller.isClosed ||
@@ -1290,7 +1300,7 @@ class PiCamera {
         if (_disposed) {
           return;
         }
-        final controller = _frames;
+        final controller = _frames?.controller;
         _frames = null;
         for (final frame in _outstanding.toList()) {
           frame.release();

@@ -145,6 +145,34 @@ void main() {
       expect(mp4SampleCount(data), stats.frames);
     });
 
+    test('recording restores the requested size after a USB preview fallback',
+        () async {
+      // Exercise software scaling even on webcams with a native 640x360 mode.
+      const requested = Resolution(512, 288);
+      final first = Completer<Resolution>();
+      Resolution? latest;
+      final subscription = camera.frames(size: requested).listen((frame) {
+        final size = Resolution(frame.width, frame.height);
+        frame.release();
+        if (!first.isCompleted) first.complete(size);
+        latest = size;
+      });
+      addTearDown(subscription.cancel);
+      final initial = await first.future.timeout(const Duration(seconds: 8));
+      expect(sizes, contains(initial));
+      expect(camera.activeConfig!.previewSize, initial);
+
+      await camera.startRecording('${out.path}/webcam_scaled.mp4',
+          size: Resolution.vga);
+      final configured = camera.activeConfig!.previewSize;
+      latest = null;
+      await Future<void>.delayed(const Duration(seconds: 3));
+      final stats = await camera.stopRecording();
+      expect(configured, requested);
+      expect(latest, requested);
+      expect(stats.frames, greaterThan(0));
+    });
+
     test('MP4 recording with the software encoder', () async {
       if (!info.hasSoftwareH264Encoder) {
         markTestSkipped('libpicam.so was built without OpenH264');
