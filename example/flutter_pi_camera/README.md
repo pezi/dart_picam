@@ -7,6 +7,12 @@ greyscale and mirror controls.
 The preview is the `PicamPreview` widget in
 [lib/picam_preview.dart](lib/picam_preview.dart); copy it into your own app.
 
+The widget tries a DMA-BUF texture after the first frame. Its FPS badge
+counts texture submissions or decoded CPU images. To compare the paths
+run with `PICAM_TEXTURE_LOG=1` or `PICAM_DISABLE_TEXTURE=1`. Install
+`libegl-dev libgles-dev libdrm-dev` before building the native library
+to include texture support.
+
 ## 🏗️ Installation
 
 On the Raspberry Pi:

@@ -42,6 +42,7 @@ const int _ctrlLensPosition = 19;
 const int _ctrlAfTrigger = 20;
 const int _ctrlZoom = 21;
 const int _ctrlAfPoint = 22;
+const int _ctrlAdaptivePreview = 23;
 
 // ---------------------------------------------------------------------------
 // Blocking native calls run in a short lived helper isolate, so the calling
@@ -1115,6 +1116,56 @@ class PiCamera {
     } finally {
       calloc.free(native);
     }
+  }
+
+  int? _textureCommand(int command) {
+    _check();
+    final call = bindings.previewTexture;
+    if (call == null) return null;
+    final id = calloc<Int64>();
+    try {
+      return call(_handle, command, id) == picamOk && id.value >= 0
+          ? id.value
+          : null;
+    } finally {
+      calloc.free(id);
+    }
+  }
+
+  /// Attach a flutter-pi texture to a configured preview. Returns null when
+  /// unavailable. Call after receiving the first frame from [frames].
+  /// Keep that subscription active. RGBA delivery pauses until [setTextureMode]
+  /// requests it, [detachPreviewTexture] is called, or GPU import fails.
+  /// The texture belongs to this camera and is released on [dispose].
+  int? tryCreatePreviewTexture() => _textureCommand(1);
+
+  /// The flutter-pi texture id, or null after fallback to CPU preview.
+  int? get previewTextureId => _textureCommand(2);
+
+  /// Frames submitted to flutter-pi since attachment, or null without a texture.
+  int? get previewTextureFrames => _textureCommand(3);
+
+  /// Keep sending RGBA frames for image analysis, or freeze the displayed
+  /// texture while the camera continues capturing. Returns false on fallback.
+  bool setTextureMode({bool deliverFrames = false, bool paused = false}) =>
+      _textureCommand(4 | (deliverFrames ? 1 : 0) | (paused ? 2 : 0)) != null;
+
+  /// Unregister the texture and resume normal RGBA delivery.
+  void detachPreviewTexture() {
+    _textureCommand(0);
+  }
+
+  /// Allows the preview to halve both dimensions when the consumer
+  /// repeatedly misses frames. Off by default. Applies to [frames] and
+  /// [tryAcquireFrame] for previews at least 1280×720 with both dimensions
+  /// divisible by four. Use each frame's width and height for display.
+  /// [activeConfig] retains the configured size. Recording is unaffected.
+  bool get adaptivePreview => _adaptivePreview;
+  bool _adaptivePreview = false;
+
+  set adaptivePreview(bool enabled) {
+    _setControl(_ctrlAdaptivePreview, [enabled ? 1 : 0]);
+    _adaptivePreview = enabled;
   }
 
   /// Brightness from -1.0 to 1.0, default 0.

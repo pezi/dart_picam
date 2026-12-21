@@ -272,7 +272,13 @@ int libraryAbiVersion(DynamicLibrary library) => library
 class PicamBindings {
   /// Looks up every function in [library].
   PicamBindings(DynamicLibrary library)
-      : abiVersion = library.lookupFunction<_IntVoidN, _IntVoidD>(
+      : previewTexture = library.providesSymbol('picam_preview_texture')
+            ? library.lookupFunction<
+                Int32 Function(Pointer<PicamHandle>, Int32, Pointer<Int64>),
+                int Function(Pointer<PicamHandle>, int,
+                    Pointer<Int64>)>('picam_preview_texture')
+            : null,
+        abiVersion = library.lookupFunction<_IntVoidN, _IntVoidD>(
             'picam_abi_version',
             isLeaf: true),
         version = library.lookupFunction<_StrVoidN, _StrVoidD>('picam_version',
@@ -347,6 +353,8 @@ class PicamBindings {
         frameRelease = library.lookupFunction<_FrameAcquireN, _FrameAcquireD>(
             'picam_frame_release',
             isLeaf: true);
+
+  final int Function(Pointer<PicamHandle>, int, Pointer<Int64>)? previewTexture;
 
   // int32_t picam_audio_devices_json(char **out_json);
   final _JsonOutD audioDevicesJson;

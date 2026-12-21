@@ -28,7 +28,8 @@
 #include "soft_frame.hpp"
 #include "audio.hpp"
 #include "video_sink.hpp"
-#include "yuv_convert.hpp"
+#include "texture.hpp"
+#include "preview.hpp"
 
 namespace picam {
 
@@ -93,10 +94,11 @@ public:
 	~FramePool();
 	/* Changes the frame size. Frames held by the consumer stay valid. */
 	void reset(uint32_t width, uint32_t height);
+	void setAdaptive(bool enabled);
 	/* Returns a buffer to convert into, or nullptr when all are in use. */
-	uint8_t *beginWrite();
+	uint8_t *beginWrite(bool &half);
 	/* Publishes the buffer from beginWrite(). */
-	void endWrite(uint64_t sequence, int64_t timestamp_ns);
+	bool endWrite(uint64_t sequence, int64_t timestamp_ns);
 	bool acquire(picam_frame_t *out);
 	bool waitAcquire(int timeout_ms, picam_frame_t *out);
 	bool release(uint32_t slot);
@@ -124,6 +126,8 @@ private:
 	std::vector<std::unique_ptr<Slot>> slots_;
 	std::vector<std::unique_ptr<Slot>> orphans_; /* held across a reset() */
 	Slot *writing_ = nullptr;
+	bool adaptive_ = false;
+	PreviewPressure pressure_;
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
 	uint32_t next_id_ = 1;
@@ -158,6 +162,7 @@ public:
 	int setRecordingPaused(bool paused);
 	int stopRecording(picam_recording_stats_t *out);
 
+	int previewTexture(int command, int64_t *id);
 	int setEventCallback(picam_event_cb cb, int64_t user_data);
 	int frameAcquire(picam_frame_t *out);
 	int frameWait(int timeout_ms, picam_frame_t *out);
@@ -274,7 +279,14 @@ private:
 	std::shared_ptr<I420Buffer> still_soft_;
 
 	/* preview frames */
+	bool submitTexture(libcamera::Request *request, const std::shared_ptr<I420Buffer> &soft);
+	std::mutex texture_mutex_;
+	std::atomic<bool> texture_supported_{ false };
+	std::shared_ptr<PreviewTexture> texture_;
+	int64_t texture_frames_ = 0;
+	bool texture_failed_ = false, texture_paused_ = false, texture_rgba_ = false;
 	FramePool pool_;
+	PreviewWorker preview_worker_;
 	std::mutex callback_mutex_;
 	picam_event_cb callback_ = nullptr;
 	int64_t callback_user_data_ = 0;

@@ -100,6 +100,22 @@ void scale_plane(const uint8_t *src, uint32_t src_stride, uint32_t sw, uint32_t 
 		}
 		return;
 	}
+	if (sw == 3 * dw && sh == 3 * dh) {
+		for (uint32_t r = 0; r < dh; r++) {
+			const auto *a = src + static_cast<size_t>(3 * r) * src_stride;
+			const auto *b = a + src_stride;
+			const auto *c = b + src_stride;
+			auto *d = dst + static_cast<size_t>(r) * dst_stride;
+			for (uint32_t x = 0; x < dw; x++) {
+				const uint32_t i = 3 * x;
+				const int sum = a[i] + a[i + 1] + a[i + 2] +
+						b[i] + b[i + 1] + b[i + 2] +
+						c[i] + c[i + 1] + c[i + 2];
+				d[x] = static_cast<uint8_t>((sum + 4) / 9);
+			}
+		}
+		return;
+	}
 	std::vector<uint32_t> x0(dw), x1(dw);
 	for (uint32_t x = 0; x < dw; x++) {
 		x0[x] = static_cast<uint32_t>(static_cast<uint64_t>(x) * sw / dw);
@@ -486,6 +502,14 @@ void flip_i420(I420Buffer &b, bool hflip, bool vflip)
 		swap_rows(b.u(), b.chromaStride(), cw, ch);
 		swap_rows(b.v(), b.chromaStride(), cw, ch);
 	}
+}
+
+void halve_i420(const uint8_t *y, const uint8_t *u, const uint8_t *v, uint32_t stride, I420Buffer &dst)
+{
+	const uint32_t w = dst.width, h = dst.height;
+	scale_plane(y, stride, 2 * w, 2 * h, dst.y(), dst.stride, w, h);
+	scale_plane(u, stride / 2, w, h, dst.u(), dst.chromaStride(), w / 2, h / 2);
+	scale_plane(v, stride / 2, w, h, dst.v(), dst.chromaStride(), w / 2, h / 2);
 }
 
 void scale_i420(const I420Buffer &src, I420Buffer &dst)

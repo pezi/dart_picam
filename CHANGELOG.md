@@ -1,3 +1,25 @@
+## 0.5.0
+
+* Added optional GPU preview on flutter-pi. EGL imports YUV420 DMA-BUFs
+  and the GPU converts them to RGBA for a Flutter `Texture`. Apps can
+  request CPU frames at the same time for image analysis.
+* Reused up to four output textures and moved GPU rendering outside the
+  session lock so preview queries and mode changes can proceed during a draw.
+* Updated the camera demo to fall back to RGBA and retry GPU preview
+  after transient failures. Set `PICAM_TEXTURE_LOG=1` for diagnostics or
+  `PICAM_DISABLE_TEXTURE=1` to force CPU preview.
+* Parallelised HD CPU conversion and optimised 3× downscaling. The new
+  opt-in `PiCamera.adaptivePreview` halves preview dimensions when a
+  consumer repeatedly falls behind and restores them when it catches up.
+  Recording resolution stays unchanged.
+* Added native regression tests for CPU-only and GPU-enabled builds.
+  Tested the demo on a Pi 4, Pi 3 B+ and Zero 2 W.
+
+**Rebuild `libpicam.so` for the preview improvements.** For GPU preview,
+install `libegl-dev libgles-dev libdrm-dev` first. Run
+`dart run dart_picam:build_native` on the Pi and replace the library in
+each app bundle. The native ABI remains at version 3.
+
 ## 0.4.2
 
 * Fixed a Pi camera retaining manual shutter speed and analogue gain after

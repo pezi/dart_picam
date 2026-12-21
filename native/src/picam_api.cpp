@@ -70,7 +70,7 @@ int32_t picam_abi_version(void)
 
 const char *picam_version(void)
 {
-	return "0.4.2";
+	return "0.5.0";
 }
 
 const char *picam_libcamera_version(void)
@@ -297,6 +297,11 @@ int32_t picam_resume_recording(picam_t *h)
 int32_t picam_stop_recording(picam_t *h, picam_recording_stats_t *out)
 {
 	return with_session(h, [&](Session &s) { return s.stopRecording(out); });
+}
+
+int32_t picam_preview_texture(picam_t *h, int32_t command, int64_t *id)
+{
+	return with_session(h, [&](Session &s) { return s.previewTexture(command, id); });
 }
 
 int32_t picam_set_event_callback(picam_t *h, picam_event_cb cb, int64_t user_data)

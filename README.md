@@ -85,13 +85,12 @@ On a Zero 2 W running Trixie, libcamera 0.7.2 headers failed to compile
 the native library. Updating to 0.8.0 resolved the problem. Check the
 installed version with `pkg-config --modversion libcamera` after step 1.
 
-**Upgrading?** Rebuild `libpicam.so` using step 3 and replace the copy in
-each app bundle to get the exposure fix. With the updated library, reopening
-a Pi camera restores automatic shutter speed and gain unless the new
-session sets them manually. Versions before 0.4.0 also need the rebuild
-for ABI 3. Flutter apps using
-the `camera` plugin need [camera_picam](https://pub.dev/packages/camera_picam)
-0.2.0 or later for the recording and focus controls.
+**Upgrading to 0.5.0?** For GPU preview, install the optional graphics
+packages in step 1 before rebuilding `libpicam.so` in step 3. Replace the
+library in each app bundle to enable the preview improvements. The native
+ABI remains at version 3. Flutter apps using the `camera` plugin need
+[camera_picam](https://pub.dev/packages/camera_picam) 0.3.0 or later
+for automatic GPU preview.
 
 1. Install the build tools and the libcamera headers:
 
@@ -105,6 +104,8 @@ the `camera` plugin need [camera_picam](https://pub.dev/packages/camera_picam)
    device it is copied to):
 
    ```bash
+   # GPU preview on flutter-pi (runtime libraries libegl1 and libgles2)
+   sudo apt install -y libegl-dev libgles-dev libdrm-dev
    # videos with sound
    sudo apt install -y libasound2-dev libopus-dev
    # video recording without the hardware encoder (Raspberry Pi 5)
@@ -357,6 +358,20 @@ Listening starts the camera, cancelling the subscription stops it. Only the
 newest frame is delivered; a slow listener skips frames instead of falling
 behind. **Every frame has to be released.**
 
+For HD and larger previews, a persistent helper converts the second half
+of the frame in parallel on multicore systems. This reduces latency at the
+cost of more aggregate CPU time. For a fixed smaller display, request a
+smaller preview directly. USB previews have fast paths for exact 2× and
+3× reductions after centre cropping.
+
+For a display that sometimes falls behind, set `camera.adaptivePreview = true`
+before listening. Rebuild the native library first. This option is off by
+default. For previews at least 1280×720 with both dimensions divisible by
+four, four or more deliveries with skipped frames in a window of 15 halve
+both output dimensions. Two clean windows restore full size. Read
+`frame.width` and `frame.height` on every frame. The camera keeps running
+at its configured resolution and recordings keep their original size.
+
 More in the [example](example) directory: `camera_info.dart`,
 `take_photo.dart`, `record_video.dart`, `frame_stream.dart`, `timelapse.dart`.
 
@@ -468,12 +483,48 @@ tested without sound on a Raspberry Pi 3.
 [Deutsch · Alle 33 Kamera-Apps im Überblick](https://github.com/pezi/dart_picam/blob/main/example/README.de.md)
 
 [example/flutter_pi_camera](example/flutter_pi_camera) is a Flutter app with
-a live preview, photo and record buttons. Its `PicamPreview` widget turns
-each frame into a `ui.Image`:
+a live preview, photo and record buttons. Its [PicamPreview widget](example/flutter_pi_camera/lib/picam_preview.dart)
+uses a Flutter texture when available and falls back to decoding RGBA frames.
 
 ```dart
 PicamPreview(camera: camera, size: Resolution.vga)
 ```
+
+#### GPU preview on flutter-pi
+
+See the [CPU and GPU preview diagrams](#appendix-cpu-and-gpu-preview-on-flutter-pi)
+for how frames reach the screen.
+
+Rebuild the library with the optional graphics headers in step 1. CMake
+detects EGL, GLES2 and libdrm. Use `-DPICAM_TEXTURE=OFF` for a CPU-only build.
+The bridge uses the private OpenGL texture ABI of flutter-pi. Set
+`PICAM_TEXTURE_LOG=1` to log texture allocations, the first submission,
+shader diagnostics and GPU fallback reasons. Set
+`PICAM_DISABLE_TEXTURE=1` to force the CPU path if an embedder is incompatible.
+
+For a custom widget, listen to `frames()`, release the first frame and call
+`camera.tryCreatePreviewTexture()` once. Display a non-null id with
+`Texture(textureId: id)`. Keep the subscription alive. If attachment fails,
+or delivery resumes with `camera.previewTextureId == null`, display the
+RGBA frames instead. Release every received frame, including any queued
+before attachment. Detach with `camera.detachPreviewTexture()` after a
+failed submission or when removing the widget. Disposing the camera also
+releases the texture. The demo retries on incoming frames after 2, 4 and
+8 seconds and starts a fresh retry budget when the configuration changes.
+
+* By default the texture replaces CPU frame delivery. For analysis call
+  `camera.setTextureMode(deliverFrames: true)`. The `paused` flag freezes
+  the texture independently of recording and analysis.
+* EGL imports the YUV planes from a DMA-BUF. A shader writes a separate
+  GPU-owned RGBA texture. The camera buffer returns to the producer once
+  GPU sampling completes. Flutter releases its output texture separately.
+  The pool reuses up to four outputs. When all four are in use, the next
+  preview update is skipped so Flutter can finish displaying earlier frames.
+* USB capture still decodes MJPEG or converts YUYV on the CPU. USB previews
+  requiring a separate software-scaled buffer fall back to RGBA. Adaptive
+  sizing applies only to CPU frames. The texture keeps the configured size.
+* `previewTextureFrames` counts submissions to flutter-pi. Display refresh
+  and compositor drops can affect the actual number shown.
 
 Hints for Flutter apps:
 
@@ -570,8 +621,8 @@ They share [picam_demo_kit](example/picam_demo_kit).
 * Photos normally use a still configuration. During recording, the camera
   encodes a live video frame as JPEG without switching modes.
 * Videos use two streams: the main stream goes straight to the hardware
-  encoder as a DMABUF (no copy), a second small stream is converted to RGBA
-  with NEON for `frames()`.
+  encoder as a DMABUF (no copy), a second small stream feeds the GPU texture
+  or is converted to RGBA with NEON for `frames()`.
 * A USB webcam has one stream in YUYV or Motion JPEG. Every frame is
   converted to YUV420 in software (libjpeg-turbo and NEON) and then takes
   the same way; for the encoder it is written into a DMA heap buffer.
@@ -600,6 +651,13 @@ They share [picam_demo_kit](example/picam_demo_kit).
 
 ## 📋 Tests
 
+On a Pi with the graphics development packages installed, run
+`native/tools/test_preview.sh` to build both CPU-only and GPU-enabled
+libraries and run CTest in each build. Set `JOBS=1` on low-memory boards.
+The native pixel, recording control and raw file tests need no camera.
+Testing EGL import and texture display also requires running the
+[flutter-pi camera demo](example/flutter_pi_camera/README.md).
+
 `dart test -x hardware` runs everywhere. The tests in `test/hardware` need a
 Raspberry Pi with a camera:
 
@@ -623,3 +681,54 @@ the software encoder).
 
 BSD 3-Clause, see [LICENSE](LICENSE). The H.264 encoder code follows
 `rpicam-apps` (BSD 2-Clause, Raspberry Pi Ltd).
+
+## Appendix: CPU and GPU preview on flutter-pi
+
+The [camera demo](example/flutter_pi_camera/lib/picam_preview.dart) supports
+two ways to display the same live preview. The main difference is where
+YUV420 becomes RGBA and whether each frame passes through Dart.
+
+### CPU preview
+
+```text
+Camera → YUV420 buffer
+             ↓
+         CPU conversion (NEON when available)
+             ↓
+         RGBA pixels → Dart CameraFrame
+                            ↓
+                       ui.decodeImageFromPixels
+                            ↓
+                       ui.Image → Flutter RawImage
+```
+
+The demo keeps the RGBA buffer until Flutter has copied the pixels. If
+another frame arrives while decoding is in progress, the demo releases it
+immediately to keep the preview responsive.
+
+### GPU preview
+
+```text
+Camera → YUV420 DMA-BUF → EGLImage
+                             ↓
+                         GPU conversion (OpenGL ES)
+                             ↓
+                         RGBA texture → flutter-pi → Flutter Texture
+```
+
+EGL imports the camera buffer directly. The GPU reads the YUV planes and
+writes a separate RGBA texture. Once the GPU finishes reading, the camera
+can reuse its buffer while Flutter still displays the texture. Dart only
+needs the texture ID for display, so it skips per-frame pixel delivery.
+
+### How the demo chooses a path
+
+The demo starts with `camera.frames()` and tries to attach a texture on the
+first frame. It keeps the subscription open so it can display CPU frames
+if texture creation or GPU submission fails. USB webcams first need CPU
+decoding or conversion to YUV420. If the result requires a separate
+software scaling step, the demo uses the CPU preview.
+
+Apps that also need pixels for image analysis can enable
+`camera.setTextureMode(deliverFrames: true)`. This keeps the GPU preview
+and also runs the CPU conversion for the Dart frame stream.

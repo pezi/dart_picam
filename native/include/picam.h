@@ -99,14 +99,15 @@ enum {
 	PICAM_CTRL_AF_TRIGGER = 20,       /* 1 value, 0 start, 1 cancel (not sticky) */
 	PICAM_CTRL_ZOOM = 21,             /* 1 value >= 1, centre of the image;
 	                                   * replaces PICAM_CTRL_SCALER_CROP       */
-	PICAM_CTRL_AF_POINT = 22          /* normalised x,y in the image, or one 0 to reset */
+	PICAM_CTRL_AF_POINT = 22,          /* normalised x,y in the image, or one 0 to reset */
+	PICAM_CTRL_ADAPTIVE_PREVIEW = 23 /* 1: allow half-size frames under consumer pressure, 0: fixed */
 };
 
 /* ---- global ------------------------------------------------------------- */
 
 /* PICAM_ABI_VERSION the library was built with. */
 PICAM_API int32_t picam_abi_version(void);
-/* Version of libpicam, for example "0.4.2". */
+/* Version of libpicam, for example "0.5.0". */
 PICAM_API const char *picam_version(void);
 /* Version of the libcamera library in use. */
 PICAM_API const char *picam_libcamera_version(void);
@@ -319,6 +320,11 @@ typedef void (*picam_event_cb)(int64_t user_data, int32_t event, int64_t arg);
  * picam_frame_acquire() has been called. When this returns, no call to a
  * previously installed callback is in flight.
  */
+/* Optional flutter-pi preview. 0 detach, 1 attach, 2 query,
+ * 3 query submitted frame count, 4..7 set flags
+ * (bit 0 also deliver RGBA, bit 1 freeze texture). id = -1 if unavailable. */
+PICAM_API int32_t picam_preview_texture(picam_t *h, int32_t command, int64_t *id);
+
 PICAM_API int32_t picam_set_event_callback(picam_t *h, picam_event_cb cb, int64_t user_data);
 /* Non-blocking. PICAM_ERR_AGAIN when there is no new frame. */
 PICAM_API int32_t picam_frame_acquire(picam_t *h, picam_frame_t *out);

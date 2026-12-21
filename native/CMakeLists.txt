@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(picam VERSION 0.4.2 LANGUAGES CXX)
+project(picam VERSION 0.5.0 LANGUAGES CXX)
 
 # libcamera's public headers need C++20 (std::span).
 set(CMAKE_CXX_STANDARD 20)
@@ -79,3 +79,30 @@ target_link_libraries(picam_cli PRIVATE picam)
 
 install(TARGETS picam LIBRARY DESTINATION lib)
 install(FILES include/picam.h DESTINATION include)
+
+# Optional flutter-pi OpenGL preview. The embedder supplies the registry at runtime.
+target_sources(picam PRIVATE src/texture.cpp)
+option(PICAM_TEXTURE "Build flutter-pi GPU preview when EGL/GLES2/libdrm are available" ON)
+if(PICAM_TEXTURE)
+  pkg_check_modules(GRAPHICS IMPORTED_TARGET egl glesv2 libdrm)
+  if(GRAPHICS_FOUND)
+    target_compile_definitions(picam PRIVATE PICAM_TEXTURE)
+    target_link_libraries(picam PRIVATE PkgConfig::GRAPHICS ${CMAKE_DL_LIBS})
+  endif()
+endif()
+
+# Keep the normal package build small. Enable with -DBUILD_TESTING=ON.
+option(BUILD_TESTING "Build native regression tests" OFF)
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(preview_test test/preview_test.cpp src/soft_frame.cpp src/yuv_convert.cpp)
+  target_link_libraries(preview_test PRIVATE JPEG::JPEG Threads::Threads)
+  add_executable(recording_controls_test test/recording_controls_test.cpp)
+  target_link_libraries(recording_controls_test PRIVATE PkgConfig::LIBCAMERA)
+  add_executable(raw_file_sink_test test/raw_file_sink_test.cpp src/video_sink.cpp)
+  foreach(test preview_test recording_controls_test raw_file_sink_test)
+    target_include_directories(${test} PRIVATE src include)
+    add_test(NAME ${test} COMMAND ${test})
+    set_tests_properties(${test} PROPERTIES TIMEOUT 30)
+  endforeach()
+endif()

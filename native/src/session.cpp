@@ -121,6 +121,7 @@ void FramePool::reset(uint32_t width, uint32_t height)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	writing_ = nullptr;
+	pressure_ = {};
 	for (auto &s : slots_) {
 		if (s->state == State::Held)
 			orphans_.push_back(std::move(s));
@@ -145,7 +146,19 @@ void FramePool::reset(uint32_t width, uint32_t height)
 	}
 }
 
-uint8_t *FramePool::beginWrite()
+void FramePool::setAdaptive(bool enabled)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	adaptive_ = enabled;
+	pressure_ = {};
+	if (!enabled) {
+		for (auto &s : slots_)
+			if (s->state == State::Ready && s->width != width_)
+				s->state = State::Free;
+	}
+}
+
+uint8_t *FramePool::beginWrite(bool &half)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	Slot *target = nullptr;
@@ -167,16 +180,25 @@ uint8_t *FramePool::beginWrite()
 		dropped_++;
 		return nullptr;
 	}
+	half = adaptive_ && pressure_.reduced() && width_ >= 1280 && height_ >= 720 &&
+	       width_ % 4 == 0 && height_ % 4 == 0;
+	target->width = half ? width_ / 2 : width_;
+	target->height = half ? height_ / 2 : height_;
 	target->state = State::Writing;
 	writing_ = target;
 	return target->data;
 }
 
-void FramePool::endWrite(uint64_t sequence, int64_t timestamp_ns)
+bool FramePool::endWrite(uint64_t sequence, int64_t timestamp_ns)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!writing_)
-		return;
+		return false;
+	if (!adaptive_ && writing_->width != width_) {
+		writing_->state = State::Free;
+		writing_ = nullptr;
+		return false;
+	}
 	for (auto &s : slots_)
 		if (s->state == State::Ready) {
 			s->state = State::Free;
@@ -187,6 +209,7 @@ void FramePool::endWrite(uint64_t sequence, int64_t timestamp_ns)
 	writing_->state = State::Ready;
 	writing_ = nullptr;
 	cond_.notify_all();
+	return true;
 }
 
 bool FramePool::acquireLocked(picam_frame_t *out)
@@ -203,6 +226,8 @@ bool FramePool::acquireLocked(picam_frame_t *out)
 		out->sequence = s->sequence;
 		out->timestamp_ns = s->timestamp_ns;
 		out->dropped = dropped_;
+		if (adaptive_)
+			pressure_.observe(dropped_);
 		out->slot = s->id;
 		dropped_ = 0;
 		return true;
@@ -505,6 +530,7 @@ int Session::finishConfigure(picam_config_t *c)
 		requests_.push_back(std::move(request));
 	}
 
+	texture_supported_ = preview_enabled_ && (!software_ || (soft_pool_.dmabuf() && !scaled_.data));
 	pool_.reset(preview_enabled_ ? preview_.width : 0, preview_enabled_ ? preview_.height : 0);
 	fps_ = c->fps > 0 ? c->fps : (c->use_case == PICAM_USE_STILL ? 0.0 : 30.0);
 
@@ -657,6 +683,7 @@ void Session::releaseBuffers()
 	main_ = {};
 	preview_ = {};
 	preview_enabled_ = false;
+	texture_supported_ = false;
 }
 
 /* ---- Session: start / stop ----------------------------------------------- */
@@ -686,6 +713,8 @@ int Session::startLocked()
 		std::lock_guard<std::mutex> lock(control_mutex_);
 		for (const auto &[id, values] : control_values_) {
 			/* a still may expose for longer than a video frame */
+			if (id == PICAM_CTRL_ADAPTIVE_PREVIEW)
+				continue;
 			bool rate = id == PICAM_CTRL_FRAME_RATE || id == PICAM_CTRL_FRAME_DURATION_LIMITS;
 			if (rate && current_.use_case == PICAM_USE_STILL)
 				continue;
@@ -961,7 +990,7 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arriv
 		}
 	}
 
-	if (preview_enabled_)
+	if (preview_enabled_ && !submitTexture(request, soft))
 		convertPreview(request, soft);
 }
 
@@ -1059,6 +1088,96 @@ bool Session::planesOf(Request *request, const StreamInfo &info, const uint8_t *
 	return true;
 }
 
+int Session::previewTexture(int command, int64_t *id)
+{
+	// Release the registry and GL resources outside the session lock.
+	std::shared_ptr<PreviewTexture> detached;
+	std::lock_guard<std::mutex> guard(texture_mutex_);
+	if (!id || closed_)
+		return PICAM_ERR_INVALID_ARG;
+	switch (command) {
+	case 0:
+		detached = std::move(texture_);
+		break;
+	case 1:
+		if (!texture_ && texture_supported_) {
+			texture_ = PreviewTexture::create();
+			texture_frames_ = 0;
+			texture_failed_ = texture_paused_ = texture_rgba_ = false;
+		}
+		break;
+	case 2:
+		break;
+	case 3:
+		*id = texture_ && !texture_failed_ ? texture_frames_ : -1;
+		return PICAM_OK;
+	case 4: case 5: case 6: case 7:
+		texture_rgba_ = command & 1;
+		texture_paused_ = command & 2;
+		break;
+	default:
+		return PICAM_ERR_INVALID_ARG;
+	}
+	*id = texture_ && !texture_failed_ ? texture_->id() : -1;
+	return PICAM_OK;
+}
+
+bool Session::submitTexture(Request *request, const std::shared_ptr<I420Buffer> &soft)
+{
+	using Result = PreviewTexture::Result;
+	std::shared_ptr<PreviewTexture> texture;
+	{
+		std::lock_guard<std::mutex> guard(texture_mutex_);
+		if (!texture_ || texture_failed_)
+			return false;
+		if (texture_paused_)
+			return !texture_rgba_;
+		texture = texture_;
+	}
+
+	// Only the process thread renders. Queries and mode changes must never
+	// wait for the GPU. Ignore completion after a detach or replacement.
+	auto finish = [&](Result result) {
+		std::lock_guard<std::mutex> guard(texture_mutex_);
+		if (texture != texture_)
+			return false;
+		texture_failed_ = result == Result::Failed;
+		if (result == Result::Submitted)
+			++texture_frames_;
+		return !texture_failed_ && !texture_rgba_;
+	};
+	auto fallback = [&](const char *reason) {
+		if (std::getenv("PICAM_TEXTURE_LOG"))
+			std::fprintf(stderr, "picam: RGBA fallback: %s\n", reason);
+		return finish(Result::Failed);
+	};
+
+	const int stride = preview_.stride;
+	const int height = preview_.height;
+	const int bytes = stride * height;
+	DmaPlane planes[3]{};
+	if (soft) {
+		// A separately scaled USB preview lives in ordinary memory.
+		if (soft->fd < 0 || scaled_.data)
+			return fallback(scaled_.data ? "software-scaled preview" : "no USB DMA-BUF");
+		planes[0] = { soft->fd, 0, stride };
+	} else {
+		auto *buffer = request->findBuffer(preview_.stream);
+		if (!buffer || buffer->planes().empty())
+			return true;
+		const auto &source = buffer->planes();
+		for (unsigned i = 0; i < 3 && i < source.size(); ++i)
+			planes[i] = { source[i].fd.get(), int(source[i].offset), i ? stride / 2 : stride };
+		if (source.size() != 3 && source.size() != 1)
+			return fallback("unsupported DMA-BUF plane count");
+	}
+	if (!planes[1].pitch) {
+		planes[1] = { planes[0].fd, planes[0].offset + bytes, stride / 2 };
+		planes[2] = { planes[0].fd, planes[1].offset + stride / 2 * ((height + 1) / 2), stride / 2 };
+	}
+	return finish(texture->draw(planes, preview_.width, height, matrix_for(colour_space_)));
+}
+
 void Session::convertPreview(Request *request, const std::shared_ptr<I420Buffer> &soft)
 {
 	const uint8_t *y, *u, *v;
@@ -1074,11 +1193,22 @@ void Session::convertPreview(Request *request, const std::shared_ptr<I420Buffer>
 	} else if (!planesOf(request, preview_, &y, &u, &v)) {
 		return;
 	}
-	uint8_t *dst = pool_.beginWrite();
+	bool half;
+	uint8_t *dst = pool_.beginWrite(half);
 	if (!dst)
 		return;
-	yuv420_to_rgba(y, preview_.stride, u, v, preview_.stride / 2, preview_.width, preview_.height, dst,
-		       preview_.width * 4, matrix_for(colour_space_));
+	const auto matrix = matrix_for(colour_space_);
+	if (half) {
+		/* The slot holds full-size RGBA. Use the space after the smaller
+		 * RGBA image as scratch, without reallocating or changing the camera. */
+		const auto w = preview_.width / 2, h = preview_.height / 2;
+		const size_t pixels = static_cast<size_t>(w) * h;
+		I420Buffer small{ dst + 4 * pixels, pixels * 3 / 2, -1, w, h, w };
+		halve_i420(y, u, v, preview_.stride, small);
+		preview_worker_.convert(small.y(), w, small.u(), small.v(), w, h, dst, matrix);
+	} else {
+		preview_worker_.convert(y, preview_.stride, u, v, preview_.width, preview_.height, dst, matrix);
+	}
 
 	uint64_t sequence;
 	int64_t timestamp;
@@ -1087,8 +1217,7 @@ void Session::convertPreview(Request *request, const std::shared_ptr<I420Buffer>
 		sequence = metadata_.sequence;
 		timestamp = metadata_.sensor_timestamp_ns;
 	}
-	pool_.endWrite(sequence, timestamp);
-	if (!frame_event_pending_.exchange(true))
+	if (pool_.endWrite(sequence, timestamp) && !frame_event_pending_.exchange(true))
 		postEvent(PICAM_EVENT_FRAME, static_cast<int64_t>(sequence));
 }
 
@@ -1344,6 +1473,14 @@ int Session::setControl(int id, const double *values, int count)
 	std::vector<double> v(values, values + count);
 
 	std::lock_guard<std::mutex> ctl(control_mutex_);
+
+	if (id == PICAM_CTRL_ADAPTIVE_PREVIEW) {
+		if (count != 1 || (v[0] != 0 && v[0] != 1))
+			return fail(PICAM_ERR_INVALID_ARG, "adaptive preview expects 0 or 1");
+		pool_.setAdaptive(v[0] != 0);
+		control_values_[id] = v;
+		return PICAM_OK;
+	}
 
 	/* frame rate 0 returns to the rate of the configuration */
 	if (id == PICAM_CTRL_FRAME_RATE && count == 1 && v[0] <= 0) {

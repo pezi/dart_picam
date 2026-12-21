@@ -10,11 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// Shows the live stream of a [PiCamera].
 ///
-/// flutter-pi has no way to hand a camera buffer to Flutter as a texture
-/// from Dart, so every frame is turned into a `ui.Image`: one copy of the
-/// RGBA pixels into the engine plus the upload to the GPU. Frames arriving
-/// while the previous one is still being prepared are skipped, so a slow
-/// device shows a lower frame rate instead of a growing delay.
+/// Prefer a native flutter-pi texture. If unavailable, decode RGBA frames
+/// one at a time and skip frames while the engine is busy.
 class PicamPreview extends StatefulWidget {
   const PicamPreview({
     super.key,
@@ -34,7 +31,7 @@ class PicamPreview extends StatefulWidget {
   /// How the image is fitted into the widget.
   final BoxFit fit;
 
-  /// Called about once per second with the displayed frames per second.
+  /// Called about once per second with the submitted frames per second.
   final ValueChanged<double>? onFps;
 
   /// Called when the stream fails.
@@ -47,6 +44,19 @@ class PicamPreview extends StatefulWidget {
 class _PicamPreviewState extends State<PicamPreview> {
   StreamSubscription<CameraFrame>? _subscription;
   ui.Image? _image;
+  int? _texture;
+  Timer? _timer;
+  int _attempts = 0;
+  CameraConfig? _attemptConfig;
+  final _sinceAttempt = Stopwatch();
+  int _width = 0, _height = 0;
+
+  void _detach(PiCamera camera) {
+    _timer?.cancel();
+    if (_texture != null && !camera.isDisposed) camera.detachPreviewTexture();
+    _texture = null;
+  }
+
   bool _decoding = false;
   int _shown = 0;
   final Stopwatch _fpsWatch = Stopwatch();
@@ -61,12 +71,14 @@ class _PicamPreviewState extends State<PicamPreview> {
   void didUpdateWidget(PicamPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.camera != widget.camera || oldWidget.size != widget.size) {
+      _detach(oldWidget.camera);
       _subscription?.cancel();
       _listen();
     }
   }
 
   void _listen() {
+    _attempts = 0;
     _fpsWatch
       ..reset()
       ..start();
@@ -83,6 +95,52 @@ class _PicamPreviewState extends State<PicamPreview> {
     if (_decoding || !mounted) {
       frame.release();
       return;
+    }
+    final camera = widget.camera;
+    if (!identical(_attemptConfig, camera.activeConfig)) {
+      _attemptConfig = camera.activeConfig;
+      _attempts = 0;
+    }
+    if (_texture == null &&
+        _attempts < 4 &&
+        (_attempts == 0 ||
+            _sinceAttempt.elapsed >= Duration(seconds: 1 << _attempts))) {
+      _attempts++;
+      _sinceAttempt
+        ..reset()
+        ..start();
+      final id = camera.tryCreatePreviewTexture();
+      if (id != null) {
+        setState(() {
+          _texture = id;
+          _width = frame.width;
+          _height = frame.height;
+        });
+        var previous = 0;
+        _shown = 0;
+        _fpsWatch.reset();
+        _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (camera.isDisposed) return;
+          final count = camera.previewTextureFrames;
+          if (count == null) return;
+          final elapsed = _fpsWatch.elapsedMilliseconds;
+          if (elapsed > 0) {
+            widget.onFps?.call((count - previous) * 1000 / elapsed);
+          }
+          previous = count;
+          _shown = 0;
+          _fpsWatch.reset();
+        });
+      }
+    }
+    if (_texture != null) {
+      if (camera.previewTextureId != null) {
+        frame.release();
+        return;
+      }
+      setState(() => _detach(camera));
+      _sinceAttempt.reset();
+      _fpsWatch.reset();
     }
     _decoding = true;
     ui.decodeImageFromPixels(
@@ -120,6 +178,7 @@ class _PicamPreviewState extends State<PicamPreview> {
 
   @override
   void dispose() {
+    _detach(widget.camera);
     _subscription?.cancel();
     _image?.dispose();
     super.dispose();
@@ -127,6 +186,17 @@ class _PicamPreviewState extends State<PicamPreview> {
 
   @override
   Widget build(BuildContext context) {
+    final id = _texture;
+    if (id != null) {
+      return FittedBox(
+        fit: widget.fit,
+        child: SizedBox(
+          width: _width.toDouble(),
+          height: _height.toDouble(),
+          child: Texture(textureId: id, filterQuality: FilterQuality.low),
+        ),
+      );
+    }
     final image = _image;
     if (image == null) {
       return const Center(child: CircularProgressIndicator());

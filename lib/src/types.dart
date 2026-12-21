@@ -166,7 +166,8 @@ class CameraConfig {
   /// [useCase].
   final Resolution? size;
 
-  /// Size of the frames delivered by [PiCamera.frames]. `null` means no
+  /// Configured size for [PiCamera.frames]. With [PiCamera.adaptivePreview]
+  /// the delivered dimensions may be halved. `null` means no
   /// frames, except for [CameraUseCase.preview] where it is [size]. Must not
   /// be larger than [size].
   final Resolution? previewSize;

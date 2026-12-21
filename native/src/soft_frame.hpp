@@ -74,6 +74,9 @@ void yuyv_to_i420(const uint8_t *src, uint32_t src_stride, I420Buffer &dst, bool
 /* One JPEG image to I420. The image must have the size of `dst`. */
 bool mjpeg_to_i420(const uint8_t *data, size_t size, I420Buffer &dst, std::string &error);
 
+/* Half-size preview from separate planes. Destination dimensions must be even. */
+void halve_i420(const uint8_t *y, const uint8_t *u, const uint8_t *v, uint32_t stride, I420Buffer &dst);
+
 /* Mirrors the image in place. */
 void flip_i420(I420Buffer &buffer, bool hflip, bool vflip);
 
