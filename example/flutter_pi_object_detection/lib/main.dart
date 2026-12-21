@@ -63,8 +63,9 @@ class _ObjectDetectionState extends VisionState<ObjectDetection> {
     freezeButton,
   ];
   @override
-  void toggleFreeze() {
-    super.toggleFreeze();
+  Future<void> toggleFreeze() async {
+    await super.toggleFreeze();
+    if (!mounted) return;
     items = [];
     if (frozen) perform(() => analyseStill(current!));
   }

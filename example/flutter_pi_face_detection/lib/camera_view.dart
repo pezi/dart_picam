@@ -12,8 +12,8 @@ import 'face_detector.dart';
 
 /// The live stream of a [PiCamera] with the detected faces drawn on top.
 ///
-/// Every frame is offered to [onFrame] before it is shown, which is where
-/// the face detector takes its copy.
+/// The GPU displays the preview independently while [onFrame] receives
+/// CPU pixels for the face detector.
 class CameraView extends StatefulWidget {
   const CameraView({
     super.key,
@@ -42,7 +42,7 @@ class CameraView extends StatefulWidget {
   /// by this widget; do not keep it.
   final ValueChanged<CameraFrame>? onFrame;
 
-  /// Called about once per second with the displayed frames per second.
+  /// Called about once per second with the submitted frames per second.
   final ValueChanged<double>? onFps;
 
   /// Called when the stream fails.
@@ -55,7 +55,55 @@ class CameraView extends StatefulWidget {
 class _CameraViewState extends State<CameraView> {
   StreamSubscription<CameraFrame>? _subscription;
   ui.Image? _image;
+  int? _texture;
+  double _aspectRatio = 1;
+  Timer? _timer;
+  int _attempts = 0;
+  final _sinceAttempt = Stopwatch();
   bool _decoding = false;
+
+  void _detach(PiCamera camera) {
+    _timer?.cancel();
+    if (_texture != null && !camera.isDisposed) camera.detachPreviewTexture();
+    _texture = null;
+  }
+
+  void _attach(CameraFrame frame) {
+    if (_attempts >= 4 ||
+        (_attempts > 0 &&
+            _sinceAttempt.elapsed < Duration(seconds: 1 << _attempts))) {
+      return;
+    }
+    _attempts++;
+    _sinceAttempt
+      ..reset()
+      ..start();
+    final camera = widget.camera;
+    final id = camera.tryCreatePreviewTexture();
+    if (id == null) return;
+    if (!camera.setTextureMode(deliverFrames: widget.onFrame != null)) {
+      camera.detachPreviewTexture();
+      return;
+    }
+    setState(() {
+      _texture = id;
+      _aspectRatio = frame.width / frame.height;
+    });
+    _image?.dispose();
+    _image = null;
+    _fpsWatch.reset();
+    var previous = 0;
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (camera.isDisposed) return;
+      final count = camera.previewTextureFrames;
+      if (count == null) return;
+      final elapsed = _fpsWatch.elapsedMilliseconds;
+      if (elapsed > 0) widget.onFps?.call((count - previous) * 1000 / elapsed);
+      previous = count;
+      _fpsWatch.reset();
+    });
+  }
+
   int _shown = 0;
   final Stopwatch _fpsWatch = Stopwatch();
 
@@ -69,12 +117,17 @@ class _CameraViewState extends State<CameraView> {
   void didUpdateWidget(CameraView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.camera != widget.camera || oldWidget.size != widget.size) {
+      _detach(oldWidget.camera);
       _subscription?.cancel();
       _listen();
+    } else if (_texture != null &&
+        (oldWidget.onFrame == null) != (widget.onFrame == null)) {
+      widget.camera.setTextureMode(deliverFrames: widget.onFrame != null);
     }
   }
 
   void _listen() {
+    _attempts = 0;
     _fpsWatch
       ..reset()
       ..start();
@@ -97,8 +150,16 @@ class _CameraViewState extends State<CameraView> {
     } catch (error) {
       widget.onError?.call(error);
     }
-    if (_decoding) {
-      // still busy with the previous frame: skip this one
+    if (_texture != null && widget.camera.previewTextureId == null) {
+      setState(() => _detach(widget.camera));
+      _sinceAttempt.reset();
+      _fpsWatch.reset();
+      _shown = 0;
+    } else if (_texture == null) {
+      _attach(frame);
+    }
+    if (_texture != null || _decoding) {
+      // The GPU owns the preview, or the CPU decoder is still busy.
       frame.release();
       return;
     }
@@ -112,7 +173,7 @@ class _CameraViewState extends State<CameraView> {
         // the engine has its own copy of the pixels now
         frame.release();
         _decoding = false;
-        if (!mounted) {
+        if (!mounted || _texture != null) {
           image.dispose();
           return;
         }
@@ -138,6 +199,7 @@ class _CameraViewState extends State<CameraView> {
 
   @override
   void dispose() {
+    _detach(widget.camera);
     _subscription?.cancel();
     _image?.dispose();
     super.dispose();
@@ -146,21 +208,25 @@ class _CameraViewState extends State<CameraView> {
   @override
   Widget build(BuildContext context) {
     final image = _image;
-    if (image == null) {
+    final id = _texture;
+    if (image == null && id == null) {
       return const Center(child: CircularProgressIndicator());
     }
     // image and overlay share one box, so relative face coordinates fit
     return Center(
       child: AspectRatio(
-        aspectRatio: image.width / image.height,
+        aspectRatio: id != null ? _aspectRatio : image!.width / image.height,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            RawImage(
-              image: image,
-              fit: BoxFit.fill,
-              filterQuality: FilterQuality.low,
-            ),
+            if (id != null)
+              Texture(textureId: id, filterQuality: FilterQuality.low)
+            else
+              RawImage(
+                image: image,
+                fit: BoxFit.fill,
+                filterQuality: FilterQuality.low,
+              ),
             CustomPaint(
               painter: _FacePainter(widget.faces, widget.showLandmarks),
             ),

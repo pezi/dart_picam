@@ -127,6 +127,7 @@ class _MagnifierState extends InspectionState<Magnifier> {
     await t.tap('guide-0.15');
     await t.tap('view', fy: .7);
     await t.tap('freeze');
+    await t.until(() => frozen && !busy, 'frozen frame');
     t.check(
       zoom == 4 && contrast && inverted && frozen,
       '4× high contrast, inverted, frozen',

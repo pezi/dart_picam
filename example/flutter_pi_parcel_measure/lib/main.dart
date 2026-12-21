@@ -49,7 +49,7 @@ class _ParcelMeasureState extends InspectionState<ParcelMeasure> {
   CustomPainter? get markings => box == null ? null : _Edges(box!.points);
 
   Future<void> detect() => perform(() async {
-    if (!frozen) toggleFreeze();
+    if (!frozen) await freeze();
     final image = current;
     if (image == null) throw StateError('Wait for a camera frame');
     box = findOutline(await imagePixels(image), image.width, image.height);

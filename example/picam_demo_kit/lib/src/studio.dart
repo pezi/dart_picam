@@ -29,8 +29,15 @@ abstract class StudioState<T extends InspectionPage>
   void drawOverlay(Canvas canvas, Size size) => markings?.paint(canvas, size);
 
   Future<void> save() => perform(() async {
-    final source = current;
-    if (source == null) throw StateError('Wait for a picture');
+    final source = current?.clone() ?? await picture.snapshot();
+    try {
+      await _saveImage(source);
+    } finally {
+      source.dispose();
+    }
+  });
+
+  Future<void> _saveImage(ui.Image source) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.drawImage(source, Offset.zero, Paint());
@@ -55,7 +62,7 @@ abstract class StudioState<T extends InspectionPage>
     } finally {
       drawing.dispose();
     }
-  });
+  }
 
   Widget saveButton({bool enabled = true}) => DemoButton(
     key: const ValueKey('save'),

@@ -195,7 +195,9 @@ abstract class WebCameraState<T extends InspectionPage>
   }
 
   @override
-  void onFrame(CameraFrame frame) => feed.offer(frame);
+  void Function(CameraFrame) get frameHandler => _onFrame;
+
+  void _onFrame(CameraFrame frame) => feed.offer(frame);
   @override
   void dispose() {
     _timer?.cancel();

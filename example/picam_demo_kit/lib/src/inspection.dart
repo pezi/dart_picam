@@ -40,23 +40,27 @@ abstract class InspectionState<T extends InspectionPage> extends State<T> {
   CustomPainter? get markings => null;
   Widget? get guide => null;
   void tapImage(Offset position) {}
-  void onFrame(CameraFrame frame) {}
+  void Function(CameraFrame)? get frameHandler => null;
 
   @override
   void initState() {
     super.initState();
+    final handler = frameHandler;
+    if (handler != null) {
+      picture.onFrame = (frame) {
+        if (!frozen) handler(frame);
+      };
+    }
     picture
-      ..onFrame = (frame) {
-        if (!frozen) onFrame(frame);
-      }
       ..onError = (e) {
         if (mounted) setState(() => message = '$e');
       }
       ..start();
     SelfTest.start(_screen, widget.camera, (test) async {
       await test.until(() => picture.total > 10, 'live picture');
+      final gpu = picture.texture.value;
       test.log(
-        '${widget.camera.info.model} • ${picture.image.value!.width} × ${picture.image.value!.height}',
+        '${widget.camera.info.model} • ${gpu?.width ?? picture.image.value!.width} × ${gpu?.height ?? picture.image.value!.height} ${gpu == null ? "CPU" : "GPU"}',
       );
       await test.screenshot('live');
       await selfTest(test);
@@ -83,14 +87,18 @@ abstract class InspectionState<T extends InspectionPage> extends State<T> {
     }
   }
 
-  void toggleFreeze() {
+  Future<void> freeze() async {
+    holdPhoto(await picture.snapshot());
+  }
+
+  Future<void> toggleFreeze() async {
+    if (!frozen) {
+      await perform(freeze);
+      return;
+    }
     setState(() {
-      if (frozen) {
-        _held!.dispose();
-        _held = null;
-      } else {
-        _held = current?.clone();
-      }
+      _held!.dispose();
+      _held = null;
       message = null;
     });
   }

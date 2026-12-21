@@ -176,7 +176,7 @@ class _GaugeReaderState extends StudioState<GaugeReader> {
   });
 
   void _calibrate() {
-    if (current == null) return;
+    if (current == null && picture.texture.value == null) return;
     _expiry?.cancel();
     fraction = null;
     final d = log?.dial;

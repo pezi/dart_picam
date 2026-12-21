@@ -31,7 +31,9 @@ class _ColourInspectorState extends InspectionState<ColourInspector> {
   String get hint => 'Tap a colour to sample it. Freeze for a steady reading.';
 
   @override
-  void onFrame(CameraFrame frame) {
+  void Function(CameraFrame) get frameHandler => _onFrame;
+
+  void _onFrame(CameraFrame frame) {
     if (count++ % 3 != 0) return;
     final value = sampleRgb(
       frame.pixels,
@@ -50,8 +52,9 @@ class _ColourInspectorState extends InspectionState<ColourInspector> {
   }
 
   @override
-  void toggleFreeze() {
-    super.toggleFreeze();
+  Future<void> toggleFreeze() async {
+    await super.toggleFreeze();
+    if (!mounted) return;
     if (frozen) readStill();
   }
 

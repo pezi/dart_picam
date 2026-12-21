@@ -7,7 +7,7 @@ itself.
 | | |
 |---|---|
 | `DemoApp` | opens the camera (turned by 180° with `PICAM_DEMO_ROTATE=180`) and shows the page of the app, or why the camera could not be opened |
-| `LivePicture`, `LiveView` | the camera stream as images for Flutter, with a hook for every frame |
+| `LivePicture`, `LiveView` | Flutter texture preview, CPU fallback, optional frame processing and snapshots |
 | `InspectionPage`, `InspectionState` | camera view with zoom, panning, frozen frames, touch coordinates and overlays |
 | `StudioState`, `TrailState` | render RGBA effects, stack light trails and save PNGs with annotations |
 | `VisionState`, `ModelInput` | local TensorFlow Lite worker, square input mapping and timed inference |
@@ -25,7 +25,30 @@ Used by [flutter_pi_camera_controls](../flutter_pi_camera_controls),
 [flutter_pi_stop_motion](../flutter_pi_stop_motion),
 [flutter_pi_motion_camera](../flutter_pi_motion_camera),
 [flutter_pi_scanner](../flutter_pi_scanner) and
-[flutter_pi_code_reader](../flutter_pi_code_reader).
+[flutter_pi_code_reader](../flutter_pi_code_reader),
+[flutter_pi_photobooth](../flutter_pi_photobooth) and
+[flutter_pi_slideshow](../flutter_pi_slideshow).
+
+## GPU and CPU previews
+
+For GPU preview, install `libegl-dev libgles-dev libdrm-dev` on the Pi,
+rebuild `libpicam.so` from dart_picam 0.5.0 or later and copy it into
+the app bundle. Minimal Raspberry Pi OS installations may also need
+`fontconfig fonts-dejavu-core` for text. Run with `PICAM_TEXTURE_LOG=1`
+to check texture submissions or `PICAM_DISABLE_TEXTURE=1` to test CPU fallback.
+
+* `LiveView` displays the camera texture with the requested crop, mirroring,
+  colour filter and overlays. If attachment or import fails, it displays
+  RGBA frames and retries after 2, 4 and 8 seconds.
+* `LivePicture.onFrame` requests CPU pixels for analysis or streaming.
+  Leave it unset for display-only previews. `snapshot()` requests a frame
+  on demand for freezing or saving. The caller disposes the returned image.
+* A `render` callback can return `frame.pixels` unchanged for live preview.
+  Return a separate RGBA buffer for edited pixels. The kit displays those
+  pixels through Flutter's image decoder until live preview resumes.
+  This preserves effects such as delayed playback, masks and light trails.
+* The GPU frame rate counts texture submissions. It does not measure screen
+  refresh or the speed of CPU analysis.
 
 The inspection tools are
 [flutter_pi_microscope](../flutter_pi_microscope),

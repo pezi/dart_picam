@@ -75,6 +75,7 @@ class _FaceDetectionPageState extends State<FaceDetectionPage> {
   double _detectMillis = 0;
   int _windowDetections = 0;
   int _windowMicros = 0;
+  bool _reportedStartup = false;
   final Stopwatch _window = Stopwatch()..start();
 
   @override
@@ -164,6 +165,15 @@ class _FaceDetectionPageState extends State<FaceDetectionPage> {
           ? _windowMicros / _windowDetections / 1000
           : 0;
     });
+    if (!_reportedStartup &&
+        _windowDetections > 0 &&
+        Platform.environment['PICAM_TEXTURE_LOG'] == '1') {
+      _reportedStartup = true;
+      debugPrint(
+        'Preview ${_fps.toStringAsFixed(1)} fps, '
+        'OpenCV $_openCvVersion, ${_detectionsPerSecond.toStringAsFixed(1)} detections/s',
+      );
+    }
     _windowDetections = 0;
     _windowMicros = 0;
     _window
@@ -263,7 +273,7 @@ class _FaceDetectionPageState extends State<FaceDetectionPage> {
                 camera: camera,
                 faces: _faces,
                 showLandmarks: _landmarks,
-                onFrame: _onFrame,
+                onFrame: _detect ? _onFrame : null,
                 onFps: _onFps,
                 onError: (error) => setState(() => _error = '$error'),
               ),

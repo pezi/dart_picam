@@ -10,6 +10,11 @@ The app shows the preview at 30 frames per second, a box, five landmarks
 fast the detector runs. Detection can be switched off and its minimum score
 changed.
 
+With dart_picam 0.5.0 the demo tries a GPU texture for the live picture
+and falls back to CPU preview automatically. OpenCV still analyses CPU
+frames. Switching detection off stops CPU frame delivery during GPU preview.
+Set `PICAM_TEXTURE_LOG=1` to check the selected path.
+
 Measured on a Raspberry Pi 4 with a 640x480 stream: 30 detections per
 second, 23 ms each, while the preview stays at 30 fps.
 
@@ -25,6 +30,8 @@ Model B+ with an IMX219 camera and an HDMI display, see the findings.
 ```bash
 # to build libpicam.so and libdartcv.so
 sudo apt install -y cmake make g++ pkg-config curl libcamera-dev libjpeg-dev
+# optional GPU preview and text fonts for Raspberry Pi OS Lite
+sudo apt install -y libegl-dev libgles-dev libdrm-dev fontconfig fonts-dejavu-core
 # what the flutter-pi binary of flutterpi_tool links to
 sudo apt install -y libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
 ```

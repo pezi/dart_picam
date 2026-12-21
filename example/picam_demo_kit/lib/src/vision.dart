@@ -98,7 +98,9 @@ abstract class VisionState<T extends InspectionPage>
   }
 
   @override
-  void onFrame(CameraFrame frame) {
+  void Function(CameraFrame) get frameHandler => _onFrame;
+
+  void _onFrame(CameraFrame frame) {
     if (_worker != null && _pending == null && !testing) {
       _submit(frame.pixels, frame.width, frame.height);
     }

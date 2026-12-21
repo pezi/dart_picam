@@ -2,11 +2,9 @@
 // source code is governed by a BSD-style license that can be found in the
 // LICENSE file.
 
-import 'dart:async';
-import 'dart:ui' as ui;
-
 import 'package:dart_picam/dart_picam.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:picam_demo_kit/picam_demo_kit.dart';
 
 import 'swipe_tracker.dart';
 
@@ -51,78 +49,49 @@ class CameraCorner extends StatefulWidget {
 }
 
 class _CameraCornerState extends State<CameraCorner> {
-  StreamSubscription<CameraFrame>? _subscription;
-  ui.Image? _image;
-  bool _decoding = false;
-  int _shown = 0;
-  final Stopwatch _fpsWatch = Stopwatch()..start();
+  late LivePicture picture;
+
+  void _reportFps() => widget.onFps?.call(picture.shownFps.value);
 
   @override
   void initState() {
     super.initState();
-    _subscription = widget.camera
-        .frames(size: widget.size)
-        .listen(
-          _onFrame,
-          onError: (Object error) => widget.onError?.call(error),
-        );
+    _start();
   }
 
-  void _onFrame(CameraFrame frame) {
-    if (!mounted) {
-      frame.release();
-      return;
+  void _start() {
+    picture = LivePicture(widget.camera, widget.size)
+      ..onFrame = widget.onFrame
+      ..onError = widget.onError;
+    picture.shownFps.addListener(_reportFps);
+    picture.start();
+  }
+
+  @override
+  void didUpdateWidget(CameraCorner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.camera != widget.camera || oldWidget.size != widget.size) {
+      _stop();
+      _start();
+    } else {
+      picture.onFrame = widget.onFrame;
+      picture.onError = widget.onError;
     }
-    try {
-      widget.onFrame?.call(frame);
-    } catch (error) {
-      widget.onError?.call(error);
-    }
-    if (_decoding) {
-      // still busy with the previous frame: skip this one
-      frame.release();
-      return;
-    }
-    _decoding = true;
-    ui.decodeImageFromPixels(
-      frame.pixels,
-      frame.width,
-      frame.height,
-      ui.PixelFormat.rgba8888,
-      (ui.Image image) {
-        // the engine has its own copy of the pixels now
-        frame.release();
-        _decoding = false;
-        if (!mounted) {
-          image.dispose();
-          return;
-        }
-        final previous = _image;
-        setState(() => _image = image);
-        previous?.dispose();
-        _shown++;
-        final elapsed = _fpsWatch.elapsedMilliseconds;
-        if (elapsed >= 1000) {
-          widget.onFps?.call(_shown * 1000 / elapsed);
-          _shown = 0;
-          _fpsWatch
-            ..reset()
-            ..start();
-        }
-      },
-    );
+  }
+
+  void _stop() {
+    picture.shownFps.removeListener(_reportFps);
+    picture.dispose();
   }
 
   @override
   void dispose() {
-    _subscription?.cancel();
-    _image?.dispose();
+    _stop();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final image = _image;
     return AspectRatio(
       aspectRatio: widget.size.aspectRatio,
       child: DecoratedBox(
@@ -137,14 +106,7 @@ class _CameraCornerState extends State<CameraCorner> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (image == null)
-                  const ColoredBox(color: Colors.black)
-                else
-                  RawImage(
-                    image: image,
-                    fit: BoxFit.fill,
-                    filterQuality: FilterQuality.low,
-                  ),
+                LiveView(picture: picture, fit: BoxFit.fill),
                 CustomPaint(painter: _TrailPainter(widget.trail)),
                 if (widget.swipe != null)
                   Center(

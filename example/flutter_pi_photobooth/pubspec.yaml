@@ -10,6 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  picam_demo_kit:
+    path: ../picam_demo_kit
   dart_picam:
     path: ../..
   # Pinned: libdartcv.so is built on the Raspberry Pi from exactly this

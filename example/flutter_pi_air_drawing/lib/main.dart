@@ -38,7 +38,9 @@ class _AirDrawingState extends StudioState<AirDrawing> {
   @override
   void tapImage(Offset position) => sample = position;
   @override
-  void onFrame(CameraFrame frame) {
+  void Function(CameraFrame) get frameHandler => _onFrame;
+
+  void _onFrame(CameraFrame frame) {
     final p = sample;
     if (p != null) {
       sample = null;

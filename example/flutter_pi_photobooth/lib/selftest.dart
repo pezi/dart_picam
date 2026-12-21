@@ -185,7 +185,7 @@ Future<void> runSelfTest(
     // 1. the live picture
     await until(() => page.picture.total > 0, 'the first picture');
     await pause(3000);
-    final liveFps = page.picture.fps.value;
+    final liveFps = page.picture.shownFps.value;
     check(liveFps > 10, 'live picture at ${liveFps.toStringAsFixed(1)} fps');
     await screenshot('start');
 

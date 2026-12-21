@@ -48,8 +48,9 @@ class _MicroscopeState extends InspectionState<Microscope> {
   }
 
   @override
-  void toggleFreeze() {
-    super.toggleFreeze();
+  Future<void> toggleFreeze() async {
+    await super.toggleFreeze();
+    if (!mounted) return;
     marks.clear();
     start = null;
   }
@@ -217,6 +218,10 @@ class _MicroscopeState extends InspectionState<Microscope> {
   @override
   Future<void> selfTest(SelfTest t) async {
     await t.tap('freeze');
+    await t.until(
+      () => frozen && !busy && t.find('tool-calibrate') != null,
+      'frozen frame and calibration controls',
+    );
     await t.tap('tool-calibrate');
     await t.tap('view', fx: .25);
     await t.tap('view', fx: .75);

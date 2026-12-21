@@ -495,6 +495,13 @@ PicamPreview(camera: camera, size: Resolution.vga)
 See the [CPU and GPU preview diagrams](#appendix-cpu-and-gpu-preview-on-flutter-pi)
 for how frames reach the screen.
 
+The demos use GPU textures for live camera views when available. Apps
+such as face detection and the code reader also request CPU frames for
+analysis. When an effect changes the actual pixels, the
+[shared preview widget](example/picam_demo_kit/README.md#gpu-and-cpu-previews)
+shows the processed image. For example, the plant monitor switches from
+a texture to a CPU image when you turn on leaf highlighting.
+
 Rebuild the library with the optional graphics headers in step 1. CMake
 detects EGL, GLES2 and libdrm. Use `-DPICAM_TEXTURE=OFF` for a CPU-only build.
 The bridge uses the private OpenGL texture ABI of flutter-pi. Set

@@ -9,123 +9,222 @@ import 'dart:ui' as ui;
 import 'package:dart_picam/dart_picam.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The live picture of the camera as images for [LiveView].
-///
-/// The camera stream runs between [start] and [stop]. The newest picture is
-/// in [image]; it is replaced, and the old one disposed, with every frame.
+/// A live preview with an optional CPU frame consumer. Flutter displays a
+/// texture while the camera pixels are unchanged, including under overlays.
 class LivePicture {
   LivePicture(this.camera, this.size, {this.fps});
 
   final PiCamera camera;
-
-  /// Size of the frames requested from the camera.
   final Resolution size;
-
-  /// Frames per second requested, `null` for the camera's choice.
   final double? fps;
+  final image = ValueNotifier<ui.Image?>(null);
+  final texture = ValueNotifier<({int id, int width, int height})?>(null);
+  final shownFps = ValueNotifier<double>(0);
 
-  /// The newest picture, `null` before the first frame.
-  final ValueNotifier<ui.Image?> image = ValueNotifier(null);
+  /// Borrowed for this call only. Changing the listener also updates the
+  /// native delivery mode, even when the GPU is the only consumer.
+  void Function(CameraFrame)? _onFrame;
+  set onFrame(void Function(CameraFrame)? value) {
+    final needed = _needsPixels;
+    _onFrame = value;
+    if (needed != _needsPixels) _syncDelivery();
+  }
 
-  /// Displayed frames per second, updated about once per second.
-  final ValueNotifier<double> shownFps = ValueNotifier(0);
+  /// Return frame.pixels unchanged for live preview, or a separate buffer
+  /// for a processed image. Only the latter needs decoding in Flutter.
+  Uint8List Function(CameraFrame)? _render;
+  set render(Uint8List Function(CameraFrame)? value) {
+    final needed = _needsPixels;
+    _render = value;
+    if (needed != _needsPixels) _syncDelivery();
+  }
 
-  /// Called with every frame while it is valid, before it is shown. The
-  /// frame is released by this class; do not keep it.
-  void Function(CameraFrame frame)? onFrame;
-
-  /// Optional RGBA replacement for frames about to be displayed. Its size
-  /// must match the camera frame. The callback never owns the input frame.
-  Uint8List Function(CameraFrame frame)? render;
-
-  /// Called when the stream fails.
   void Function(Object error)? onError;
-
   StreamSubscription<CameraFrame>? _subscription;
   bool _decoding = false;
   bool _disposed = false;
+  int _generation = 0;
+  int _total = 0;
   int _shown = 0;
-  final Stopwatch _watch = Stopwatch();
-
-  /// Number of pictures shown since the first [start].
-  int total = 0;
+  final _watch = Stopwatch();
+  final _retry = Stopwatch();
+  int _attempts = 0;
+  CameraConfig? _config;
+  Timer? _timer;
+  Completer<ui.Image>? _snapshot;
 
   bool get isRunning => _subscription != null;
+  int get total => _total + _submitted;
+  int get _submitted => texture.value == null || camera.isDisposed
+      ? 0
+      : camera.previewTextureFrames ?? _shown;
 
   void start() {
-    if (_subscription != null || _disposed) {
-      return;
-    }
-    _shown = 0;
-    _watch
-      ..reset()
-      ..start();
+    if (isRunning || _disposed) return;
+    _resetRate();
+    _attempts = 0;
     _subscription = camera
         .frames(size: size, fps: fps)
-        .listen(_onFrame, onError: (Object e) => onError?.call(e));
+        .listen(_receive, onError: (Object e) => onError?.call(e));
   }
 
   Future<void> stop() async {
     final subscription = _subscription;
     _subscription = null;
+    _generation++;
+    _detach();
+    _snapshot?.completeError(StateError('Preview stopped'));
+    _snapshot = null;
     await subscription?.cancel();
   }
 
-  void _onFrame(CameraFrame frame) {
-    if (_subscription == null) {
-      frame.release();
+  void _resetRate() {
+    _shown = 0;
+    _watch
+      ..reset()
+      ..start();
+  }
+
+  bool get _needsPixels =>
+      _onFrame != null || _render != null || _snapshot != null;
+
+  void _syncDelivery() {
+    if (texture.value != null &&
+        !camera.isDisposed &&
+        !camera.setTextureMode(deliverFrames: _needsPixels)) {
+      _detach();
+    }
+  }
+
+  void _attach(CameraFrame frame) {
+    if (!identical(_config, camera.activeConfig)) {
+      _config = camera.activeConfig;
+      _attempts = 0;
+    }
+    if (_attempts >= 4 ||
+        (_attempts > 0 && _retry.elapsed < Duration(seconds: 1 << _attempts))) {
       return;
     }
-    try {
-      onFrame?.call(frame);
-    } catch (e) {
-      onError?.call(e);
-    }
-    if (_decoding) {
-      // still busy with the previous frame: do not show this one
-      frame.release();
+    _attempts++;
+    _retry
+      ..reset()
+      ..start();
+    final id = camera.tryCreatePreviewTexture();
+    if (id == null) return;
+    if (!camera.setTextureMode(deliverFrames: _needsPixels)) {
+      camera.detachPreviewTexture();
       return;
     }
-    final Uint8List pixels;
+    _resetRate();
+    texture.value = (id: id, width: frame.width, height: frame.height);
+    image.value?.dispose();
+    image.value = null;
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (camera.isDisposed) return;
+      final count = _submitted;
+      final elapsed = _watch.elapsedMilliseconds;
+      final delta = count - _shown;
+      _shown = count;
+      _watch.reset();
+      if (elapsed > 0) shownFps.value = delta * 1000 / elapsed;
+    });
+  }
+
+  void _detach() {
+    if (texture.value == null) return;
+    _timer?.cancel();
+    _total += _submitted;
+    if (!camera.isDisposed) camera.detachPreviewTexture();
+    texture.value = null;
+    _retry.reset();
+    _resetRate();
+  }
+
+  /// Caller owns the result. A texture-only stream needs CPU pixels for
+  /// just one frame to freeze, sample, annotate or save a live picture.
+  Future<ui.Image> snapshot() async {
+    final visible = image.value;
+    if (visible != null) return visible.clone();
+    if (!isRunning || _snapshot != null) {
+      throw StateError('Preview unavailable');
+    }
+    final pending = _snapshot = Completer<ui.Image>();
+    _syncDelivery();
     try {
-      pixels = render?.call(frame) ?? frame.pixels;
+      return await pending.future.timeout(const Duration(seconds: 5));
+    } finally {
+      if (identical(_snapshot, pending)) {
+        _snapshot = null;
+        _syncDelivery();
+      }
+    }
+  }
+
+  void _receive(CameraFrame frame) {
+    var decoding = false;
+    try {
+      if (!isRunning || camera.isDisposed) return;
+      try {
+        _onFrame?.call(frame);
+      } catch (e) {
+        onError?.call(e);
+      }
+      if (!isRunning || _decoding) return;
+      final pixels = _render?.call(frame) ?? frame.pixels;
       if (pixels.length != frame.width * frame.height * 4) {
         throw StateError('Wrong RGBA image size');
       }
+      if (!identical(pixels, frame.pixels)) {
+        // A live texture would hide the effect, delay or reference image.
+        _detach();
+        _attempts = 0;
+      } else if (texture.value == null) {
+        _attach(frame);
+      } else if (camera.previewTextureId == null) {
+        _detach();
+      }
+      final pending = _snapshot;
+      if (texture.value != null && pending == null) return;
+      final generation = _generation;
+      ui.decodeImageFromPixels(
+        pixels,
+        frame.width,
+        frame.height,
+        ui.PixelFormat.rgba8888,
+        (next) {
+          frame.release();
+          _decoding = false;
+          if (_disposed || generation != _generation) {
+            next.dispose();
+            return;
+          }
+          if (pending != null && identical(pending, _snapshot)) {
+            _snapshot = null;
+            pending.complete(next.clone());
+            _syncDelivery();
+          }
+          if (texture.value != null) {
+            next.dispose();
+            return;
+          }
+          final previous = image.value;
+          image.value = next;
+          previous?.dispose();
+          _total++;
+          _shown++;
+          final elapsed = _watch.elapsedMilliseconds;
+          if (elapsed >= 1000) {
+            shownFps.value = _shown * 1000 / elapsed;
+            _resetRate();
+          }
+        },
+      );
+      decoding = _decoding = true;
     } catch (e) {
-      frame.release();
       onError?.call(e);
-      return;
+    } finally {
+      if (!decoding) frame.release();
     }
-    _decoding = true;
-    ui.decodeImageFromPixels(
-      pixels,
-      frame.width,
-      frame.height,
-      ui.PixelFormat.rgba8888,
-      (ui.Image next) {
-        // the engine has its own copy of the pixels now
-        frame.release();
-        _decoding = false;
-        if (_disposed) {
-          next.dispose();
-          return;
-        }
-        final previous = image.value;
-        image.value = next;
-        previous?.dispose();
-        total++;
-        _shown++;
-        final elapsed = _watch.elapsedMilliseconds;
-        if (elapsed >= 1000) {
-          shownFps.value = _shown * 1000 / elapsed;
-          _shown = 0;
-          _watch
-            ..reset()
-            ..start();
-        }
-      },
-    );
   }
 
   Future<void> dispose() async {
@@ -153,11 +252,34 @@ class LiveView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget view = ValueListenableBuilder<ui.Image?>(
-      valueListenable: picture.image,
-      builder: (context, image, _) => image == null
-          ? const ColoredBox(color: Colors.black)
-          : RawImage(image: image, fit: fit, filterQuality: FilterQuality.low),
+    Widget view = ValueListenableBuilder(
+      valueListenable: picture.texture,
+      builder: (context, texture, _) {
+        if (texture != null) {
+          return FittedBox(
+            fit: fit,
+            clipBehavior: Clip.hardEdge,
+            child: SizedBox(
+              width: texture.width.toDouble(),
+              height: texture.height.toDouble(),
+              child: Texture(
+                textureId: texture.id,
+                filterQuality: FilterQuality.low,
+              ),
+            ),
+          );
+        }
+        return ValueListenableBuilder(
+          valueListenable: picture.image,
+          builder: (context, image, _) => image == null
+              ? const ColoredBox(color: Colors.black)
+              : RawImage(
+                  image: image,
+                  fit: fit,
+                  filterQuality: FilterQuality.low,
+                ),
+        );
+      },
     );
     if (mirror) {
       view = Transform.flip(flipX: true, child: view);
