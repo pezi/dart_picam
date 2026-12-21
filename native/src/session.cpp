@@ -677,6 +677,11 @@ int Session::startLocked()
 		return PICAM_OK;
 
 	ControlList initial(controls::controls);
+	/* The Pi pipeline can retain manual exposure across release/acquire.
+	 * Start both controls in auto unless this session overrides them below. */
+	if (supported_controls_.count(controls::ExposureTimeMode.id()) &&
+	    supported_controls_.count(controls::AnalogueGainMode.id()))
+		translateControl(initial, PICAM_CTRL_AE_ENABLE, { 1 });
 	{
 		std::lock_guard<std::mutex> lock(control_mutex_);
 		for (const auto &[id, values] : control_values_) {

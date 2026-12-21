@@ -80,15 +80,23 @@ for the GStreamer packages and H.264 pipeline used in the example.
 
 Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
 
-**Upgrading from 0.3.x or earlier?** Rebuild `libpicam.so` for ABI 3 using
-step 3 below and replace the library in each updated app bundle. If you
-already use 0.4.0, you can keep your library for 0.4.1. Flutter apps using
+**Use the latest libcamera available for your Raspberry Pi OS release.**
+On a Zero 2 W running Trixie, libcamera 0.7.2 headers failed to compile
+the native library. Updating to 0.8.0 resolved the problem. Check the
+installed version with `pkg-config --modversion libcamera` after step 1.
+
+**Upgrading?** Rebuild `libpicam.so` using step 3 and replace the copy in
+each app bundle to get the exposure fix. With the updated library, reopening
+a Pi camera restores automatic shutter speed and gain unless the new
+session sets them manually. Versions before 0.4.0 also need the rebuild
+for ABI 3. Flutter apps using
 the `camera` plugin need [camera_picam](https://pub.dev/packages/camera_picam)
 0.2.0 or later for the recording and focus controls.
 
 1. Install the build tools and the libcamera headers:
 
    ```bash
+   sudo apt update
    sudo apt install -y cmake g++ pkg-config libcamera-dev libjpeg-dev
    ```
 
@@ -351,6 +359,21 @@ behind. **Every frame has to be released.**
 
 More in the [example](example) directory: `camera_info.dart`,
 `take_photo.dart`, `record_video.dart`, `frame_stream.dart`, `timelapse.dart`.
+
+### Adafruit Zero Spy Camera on Raspberry Pi Zero 2 W
+
+The fixed-focus OV5647 CSI camera captured 2592×1944 JPEGs on a Zero 2 W
+running 64-bit Raspberry Pi OS Trixie with libcamera 0.8.0. A full-size
+photo took 1.44 seconds.
+
+| Resolution | Native RGBA preview | Hardware H.264 recording with a 640×360 preview |
+|---|---:|---:|
+| 1280×720 | 30 fps | 30 fps |
+| 1920×1080 | 15.4 fps | 30 fps |
+
+Leave the encoder on `VideoEncoder.auto` to use the Zero 2 W hardware
+encoder. It dropped no frames in either 10-second test. At 720p, software
+OpenH264 delivered about 21 fps when asked for 30 fps. At 15 fps it kept up.
 
 ### USB webcams
 

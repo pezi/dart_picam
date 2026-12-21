@@ -70,7 +70,7 @@ int32_t picam_abi_version(void)
 
 const char *picam_version(void)
 {
-	return "0.4.1";
+	return "0.4.2";
 }
 
 const char *picam_libcamera_version(void)

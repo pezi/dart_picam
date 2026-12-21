@@ -1,3 +1,17 @@
+## 0.4.2
+
+* Fixed a Pi camera retaining manual shutter speed and analogue gain after
+  it was closed and reopened in the same process. A new session starts with
+  automatic exposure and gain unless the app sets them explicitly.
+* Added a hardware regression test for reopening the camera and documented
+  Adafruit Zero Spy Camera performance on the Raspberry Pi Zero 2 W.
+* Added guidance on updating libcamera after a build failure with 0.7.2.
+  The Zero 2 W tests passed with 0.8.0.
+
+**Rebuild `libpicam.so` to get the exposure fix.** Run
+`dart run dart_picam:build_native` on the Pi and replace the library in
+each app bundle. The native ABI remains at version 3.
+
 ## 0.4.1
 
 * Fixed USB webcam previews that stayed at a smaller native size when

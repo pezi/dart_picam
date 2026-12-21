@@ -105,15 +105,20 @@ void main() {
       expect(data.length, greaterThan(10000));
     });
 
-    test('manual exposure is applied', () async {
+    test('manual exposure is applied and reopening restores auto exposure',
+        () async {
       camera.exposureTime = const Duration(milliseconds: 5);
       camera.analogueGain = 2;
       await camera.capturePhoto(size: Resolution.vga);
       final metadata = camera.metadata!;
       expect(metadata.exposureTime.inMicroseconds, closeTo(5000, 500));
       expect(metadata.analogueGain, closeTo(2, 0.3));
-      camera.exposureTime = null;
-      camera.analogueGain = null;
+      // Reopen in the same process, without resetting the camera manager.
+      await camera.dispose();
+      camera = PiCamera.open();
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(camera.metadata!.autoExposureState,
+          anyOf(AutoExposureState.searching, AutoExposureState.converged));
     });
 
     test('unsupported control and disposed camera', () async {
