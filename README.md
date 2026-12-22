@@ -390,6 +390,28 @@ Leave the encoder on `VideoEncoder.auto` to use the Zero 2 W hardware
 encoder. It dropped no frames in either 10-second test. At 720p, software
 OpenH264 delivered about 21 fps when asked for 30 fps. At 15 fps it kept up.
 
+### Camera Module 2 on Raspberry Pi 3 Model B+
+
+Measured with the IMX219, `dart_picam` 0.5.1 and 64-bit Raspberry Pi OS
+Trixie, without undervoltage.
+
+| Resolution | Native RGBA preview | Hardware H.264 recording with a 640×360 preview |
+|---|---:|---:|
+| 1280×720 | 30 fps | 30 fps |
+| 1920×1080 | 30 fps | 30 fps |
+
+Each preview ran for 200 frames, three times, and skipped none. The encoder
+dropped no frames in either 10-second test. A Flutter app that also processes
+every RGBA frame in Dart is slower, see the
+[measurements of camera_picam](https://github.com/pezi/camera_picam#on-a-raspberry-pi-3-model-b).
+
+**Check the power supply and its cable if the Pi is slow.** With a poor cable
+this board ran at 600 MHz instead of 1400 MHz, and the frame rate of
+`camera_picam` image streams at 720p and 1080p fell by about half.
+`vcgencmd get_throttled` prints `0x0` when all is well. A last digit of 1 or 5
+means undervoltage now. `0x80008` is only the temperature limit of 60 °C,
+where the Pi 3 B+ slows down to 1200 MHz.
+
 ### USB webcams
 
 A USB webcam (UVC) appears in `Picam.cameras` after the Pi camera, with
@@ -703,7 +725,7 @@ above uses standalone camera builds.
   [Hardware and software encoder](#hardware-and-software-encoder). Photos
   and the frame stream do not depend on it.
 * The Raspberry Pi 5 is untested: the package has only been run on a
-  Raspberry Pi 3 and 4.
+  Raspberry Pi 3 and 4 and a Zero 2 W.
 * Snapshots during recording are limited to the video resolution.
 * `greyscale` (`saturation = 0`) is not perfectly grey with a Pi camera on
   a Raspberry Pi 3 or 4: the image processor delivers both colour planes

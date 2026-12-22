@@ -99,6 +99,11 @@ GPU trials used `PICAM_TEXTURE_LOG=1` to confirm texture submission.
 |---|---:|---:|
 | Pi 4, IMX219 | 91.1%, 76.7% | 17.3%, 10.9% |
 | Zero 2 W, OV5647 | 199.5%, 215.2% | 24.3%, 25.8% |
+| Pi 3 B+, IMX219 | 175.6%, 174.3%, 179.4% | 25.0%, 22.7%, 24.3% |
+
+The Pi 3 B+ was measured later, with `dart_picam` 0.5.1, camera_picam 0.3.1
+and three trials per path in the order CPU, GPU, GPU, CPU, CPU, GPU. It
+reported no undervoltage.
 
 These short samples measure CPU use only. They do not measure display
 refresh, power draw or end-to-end latency. The GPU path includes a render
@@ -133,6 +138,12 @@ against active wall time. A separate ffprobe pass decoded every frame.
 | Pi 4, IMX219 | 5.12 s | 5.11 s | 153 | 2 |
 | Pi 3 B+, IMX219 | 5.89 s | 5.44 s | 110 | 4 |
 | Zero 2 W, OV5647 | 5.47 s | 5.06 s | 110 | 4 |
+
+The Pi 3 B+ was measured again with `dart_picam` 0.5.1 on a cable that caused
+no undervoltage. It is not known whether the supply voltage was sufficient
+for the run in the table. Three runs with a 1280×720 dummy display had
+5.56, 5.64 and 5.56 s of active time. Their MP4 files lasted 5.34, 5.35 and
+5.24 s and held 133, 132 and 131 decoded frames.
 
 The allocation counts come from separate runs of the direct VGA demo.
 All three boards passed with both GPU and CPU-only builds. GPU submission
