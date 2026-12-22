@@ -1,3 +1,37 @@
+## 0.5.1
+
+* Fixed manual colour gains that came back after `whiteBalance = auto` when
+  the camera restarted, e.g. for a photo. A new session starts with automatic
+  white balance, as it does with automatic exposure. The first photo after the
+  switch waits until the colours have settled, usually two to three seconds.
+* Fixed photos with an `exposureTime` of several seconds, which failed with
+  "the camera delivered no frame".
+* `isRunning`, `isRecording` and the other state getters no longer wait for a
+  photo or mode switch in progress. `openAsync` reads the description of the
+  camera outside the calling isolate too.
+* When `configure()`, `flip()`, `captureSequence()`, `startRecording()` or
+  `frames()` cannot switch the camera to a new configuration, the previous one
+  is restored and a running preview goes on.
+* Unplugging a USB camera is reported on `PiCamera.errors` as
+  `PicamErrorCode.noCamera` and ends the `frames()` stream with that error. A
+  photo in progress fails at once.
+* MP4 files longer than 13 hours have the right duration.
+* Building `libpicam.so` on a board with 512 MB, such as the Zero 2 W, no longer
+  runs out of memory.
+* Example apps: previews start again after a failure; the motion camera keeps
+  disk space free and deletes broken clips; the scanner finds pages at any
+  angle; a mail error no longer blocks the photobooth; films end at the 2 GB
+  limit of AVI; the web server slows down password guessing; and more.
+* README: performance and tests of the demos in a Flutter Linux window.
+* The hardware tests run on Linux only. New tests cover the fixes above, and a
+  GitHub workflow runs those that need no camera.
+* Tested on a Pi 4 with an IMX219 and three USB webcams, a Pi 3 B+ with an
+  IMX219 and a Zero 2 W with an OV5647.
+
+**Rebuild `libpicam.so` to get the fixes.** Run
+`dart run dart_picam:build_native` on the Pi and replace the library in
+each app bundle. The native ABI remains at version 3.
+
 ## 0.5.0
 
 * Added optional GPU preview on flutter-pi. EGL imports YUV420 DMA-BUFs

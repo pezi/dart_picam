@@ -88,6 +88,9 @@ class MailConfig {
       json = jsonDecode(file.readAsStringSync());
     } on FormatException catch (e) {
       throw FormatException('$path is not valid JSON: ${e.message}');
+    } on FileSystemException catch (e) {
+      // no permission, or not UTF-8
+      throw FormatException('$path cannot be read: ${e.message}');
     }
     if (json is! Map<String, dynamic>) {
       throw FormatException('$path does not contain a JSON object');
@@ -162,9 +165,17 @@ Future<void> sendPhoto({
   } on MailerException catch (e) {
     throw MailFailure('The mail server did not accept the photo.', e);
   } on TimeoutException catch (e) {
-    throw MailFailure('The mail server did not answer in time.', e);
+    // the package cannot stop a mail it is sending: it may still get through
+    throw MailFailure(
+      'The mail server did not answer in time. '
+      'The photo may still arrive in a few minutes.',
+      e,
+    );
   } on IOException catch (e) {
     // SocketException, HandshakeException, ...
     throw MailFailure('No connection to the mail server.', e);
+  } catch (e) {
+    // an answer that is no text, a password that cannot be encoded, ...
+    throw MailFailure('The photo could not be sent.', e);
   }
 }

@@ -6,6 +6,7 @@
 //   dart test -t hardware --concurrency=1 test/hardware/webcam_test.dart
 // Without a webcam the tests are skipped.
 
+@TestOn('linux')
 @Tags(['hardware'])
 library;
 
@@ -137,8 +138,9 @@ void main() {
       final stats = await camera.stopRecording();
       await subscription.cancel();
       expect(previewSize, const Resolution(640, 360));
-      expect(previewFrames, greaterThan(12));
-      expect(stats.frames, inInclusiveRange(12, 100));
+      // few frames, but some: many webcams slow down a lot in a dark room
+      expect(previewFrames, greaterThan(5));
+      expect(stats.frames, inInclusiveRange(6, 100));
       final data = File(path).readAsBytesSync();
       final root = parseMp4(data);
       expect(root.children.map((b) => b.type), ['ftyp', 'mdat', 'moov']);

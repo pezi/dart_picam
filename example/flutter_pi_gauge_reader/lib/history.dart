@@ -82,10 +82,14 @@ class GaugeLog {
     seconds = interval;
   }
 
-  bool due(DateTime now) =>
-      seconds > 0 &&
-      (readings.isEmpty ||
-          now.difference(readings.last.time).inSeconds >= seconds);
+  /// Also when the last reading lies in the future: without a clock of its
+  /// own, a Pi can start with an older time after a power cut.
+  bool due(DateTime now) {
+    if (seconds <= 0) return false;
+    if (readings.isEmpty) return true;
+    final elapsed = now.difference(readings.last.time);
+    return elapsed.isNegative || elapsed.inSeconds >= seconds;
+  }
 
   void _remember(Reading reading) {
     readings.add(reading);

@@ -113,6 +113,9 @@ class TimelapsePageState extends State<TimelapsePage> {
   Duration get filmLength => Duration(milliseconds: count * 1000 ~/ fps);
   Duration get recordingLength => Duration(seconds: (count - 1) * interval);
 
+  /// So many failed photos in a row end the recording.
+  static const maxFailures = 3;
+
   /// Takes the photos, one every [interval] seconds, then makes the film.
   Future<void> start() async {
     if (stage != Stage.setup) {
@@ -139,6 +142,7 @@ class TimelapsePageState extends State<TimelapsePage> {
     _clock
       ..reset()
       ..start();
+    var failures = 0; // in a row
     try {
       Directory(directory).createSync(recursive: true);
       for (var i = 0; i < count && !_stop; i++) {
@@ -161,7 +165,18 @@ class TimelapsePageState extends State<TimelapsePage> {
         }
         final began = _clock.elapsedMilliseconds;
         final path = PiCamera.numberedPath('$directory/frame.jpg', i + 1);
-        await widget.camera.takePhoto(path, size: photoSize);
+        try {
+          await widget.camera.takePhoto(path, size: photoSize);
+        } catch (e) {
+          // one lost photo does not end a recording of hours
+          if (++failures >= maxFailures) {
+            rethrow;
+          }
+          message = 'Photo ${i + 1} failed: $e';
+          stdout.writeln(message);
+          continue;
+        }
+        failures = 0;
         captures.add(_clock.elapsedMilliseconds - began);
         shots.add(_clock.elapsedMilliseconds);
         taken.add(path);
@@ -201,8 +216,14 @@ class TimelapsePageState extends State<TimelapsePage> {
   Future<void> _export(String path) async {
     setState(() => exporting = true);
     try {
-      await exportAvi(frames, path, fps.toDouble());
+      final count = await exportAvi(frames, path, fps.toDouble());
       filmPath = path;
+      if (count < frames.length) {
+        message =
+            'The film ends after $count of ${frames.length} photos: '
+            'a file can be 2 GB at most.';
+        stdout.writeln(message);
+      }
     } catch (e) {
       message = 'The film could not be written: $e';
       stdout.writeln(message);

@@ -13,5 +13,9 @@ if ! pkg-config --exists libcamera; then
 fi
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j"$(nproc)"
+# A compiler needs up to 300 MB: with four at once a board with 512 MB, such as
+# the Zero 2 W, runs out of memory.
+JOBS="$(awk -v cpus="$(nproc)" '/^MemTotal/ { n = int($2 / 400000) }
+  END { if (n < 1) n = 1; print (n < cpus ? n : cpus) }' /proc/meminfo)"
+cmake --build build -j"$JOBS"
 echo "built $(pwd)/build/libpicam.so"

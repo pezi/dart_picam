@@ -93,7 +93,7 @@ Quad? _largestQuad(cv.Mat binary, double minArea) {
       true,
     );
     if (approx.length == 4 && cv.isContourConvex(approx)) {
-      final quad = _ordered([
+      final quad = orderedCorners([
         for (final p in approx) (x: p.x / binary.cols, y: p.y / binary.rows),
       ]);
       if (_plausible(quad)) {
@@ -128,16 +128,20 @@ bool _plausible(Quad q) {
   return true;
 }
 
-/// Top left, top right, bottom right, bottom left.
-Quad _ordered(Quad corners) {
-  ({double x, double y}) pick(double Function(({double x, double y})) f) =>
-      corners.reduce((a, b) => f(a) <= f(b) ? a : b);
-  return [
-    pick((p) => p.x + p.y),
-    pick((p) => p.y - p.x),
-    pick((p) => -p.x - p.y),
-    pick((p) => p.x - p.y),
-  ];
+/// Top left, top right, bottom right, bottom left. Clockwise around the
+/// centre, so that every corner is used once however the page is turned.
+Quad orderedCorners(Quad corners) {
+  final cx = corners.fold(0.0, (sum, p) => sum + p.x) / corners.length;
+  final cy = corners.fold(0.0, (sum, p) => sum + p.y) / corners.length;
+  double angle(({double x, double y}) p) => math.atan2(p.y - cy, p.x - cx);
+  final sorted = [...corners]..sort((a, b) => angle(a).compareTo(angle(b)));
+  var first = 0;
+  for (var i = 1; i < sorted.length; i++) {
+    if (sorted[i].x + sorted[i].y < sorted[first].x + sorted[first].y) {
+      first = i;
+    }
+  }
+  return [...sorted.skip(first), ...sorted.take(first)];
 }
 
 /// Cuts the page [quad] out of [image] and makes it a rectangle.
@@ -253,7 +257,17 @@ Scan _scan(Uint8List jpeg, ScanMode mode, String path) {
     throw const FormatException('the scan could not be encoded');
   }
   File(path).parent.createSync(recursive: true);
-  File(path).writeAsBytesSync(bytes, flush: true);
+  // an older scan with this name stays whole when the disk is full
+  final temp = File('$path.part');
+  try {
+    temp.writeAsBytesSync(bytes, flush: true);
+    temp.renameSync(path);
+  } catch (_) {
+    if (temp.existsSync()) {
+      temp.deleteSync();
+    }
+    rethrow;
+  }
   return scan;
 }
 

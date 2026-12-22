@@ -67,6 +67,14 @@ public:
 		u32(static_cast<uint32_t>(v >> 32));
 		u32(static_cast<uint32_t>(v));
 	}
+	/* A time or duration: 64 bit in a version 1 box, else 32 bit. */
+	void time(uint8_t version, uint64_t v)
+	{
+		if (version)
+			u64(v);
+		else
+			u32(static_cast<uint32_t>(v));
+	}
 	void zeros(size_t n) { out_.insert(out_.end(), n, 0); }
 	void bytes(const uint8_t *p, size_t n) { out_.insert(out_.end(), p, p + n); }
 	void matrix()
@@ -82,6 +90,12 @@ private:
 
 const uint32_t kTimescale = 90000;
 const uint32_t kAudioTimescale = 48000;
+
+/* Box version for a duration: 32 bits hold 13 hours at 90 kHz. */
+uint8_t version_for(uint64_t duration)
+{
+	return duration > UINT32_MAX ? 1 : 0;
+}
 
 int64_t to_timescale(int64_t us)
 {
@@ -304,7 +318,7 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	for (size_t i = 0; i + 1 < samples_.size(); i++) {
 		int64_t d = to_timescale(samples_[i + 1].timestamp_us - samples_[0].timestamp_us) -
 			    to_timescale(samples_[i].timestamp_us - samples_[0].timestamp_us);
-		deltas[i] = d > 0 ? static_cast<uint32_t>(d) : 1;
+		deltas[i] = static_cast<uint32_t>(std::clamp<int64_t>(d, 1, UINT32_MAX));
 	}
 	if (!deltas.empty())
 		deltas.back() = deltas.size() > 1 ? deltas[deltas.size() - 2] : nominal;
@@ -325,11 +339,12 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	BoxWriter w(out);
 	size_t moov = w.begin("moov");
 
-	size_t mvhd = w.beginFull("mvhd", 0, 0);
-	w.u32(0); /* creation time */
-	w.u32(0); /* modification time */
+	uint8_t version = version_for(duration);
+	size_t mvhd = w.beginFull("mvhd", version, 0);
+	w.time(version, 0); /* creation time */
+	w.time(version, 0); /* modification time */
 	w.u32(kTimescale);
-	w.u32(static_cast<uint32_t>(duration));
+	w.time(version, duration);
 	w.u32(0x00010000); /* rate 1.0 */
 	w.u16(0x0100);     /* volume 1.0 */
 	w.zeros(10);
@@ -340,12 +355,13 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 
 	size_t trak = w.begin("trak");
 
-	size_t tkhd = w.beginFull("tkhd", 0, 3); /* enabled, in movie */
-	w.u32(0);
-	w.u32(0);
+	version = version_for(video_duration);
+	size_t tkhd = w.beginFull("tkhd", version, 3); /* enabled, in movie */
+	w.time(version, 0);
+	w.time(version, 0);
 	w.u32(1); /* track id */
 	w.u32(0);
-	w.u32(static_cast<uint32_t>(video_duration));
+	w.time(version, video_duration);
 	w.zeros(8);
 	w.u16(0); /* layer */
 	w.u16(0); /* alternate group */
@@ -358,11 +374,11 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 
 	size_t mdia = w.begin("mdia");
 
-	size_t mdhd = w.beginFull("mdhd", 0, 0);
-	w.u32(0);
-	w.u32(0);
+	size_t mdhd = w.beginFull("mdhd", version, 0);
+	w.time(version, 0);
+	w.time(version, 0);
 	w.u32(kTimescale);
-	w.u32(static_cast<uint32_t>(video_duration));
+	w.time(version, video_duration);
 	w.u16(0x55C4); /* language: und */
 	w.u16(0);
 	w.end(mdhd);
@@ -485,12 +501,13 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 	if (with_audio) {
 		size_t atrak = w.begin("trak");
 
-		size_t atkhd = w.beginFull("tkhd", 0, 3);
-		w.u32(0);
-		w.u32(0);
+		version = version_for(audio_duration);
+		size_t atkhd = w.beginFull("tkhd", version, 3);
+		w.time(version, 0);
+		w.time(version, 0);
 		w.u32(2); /* track id */
 		w.u32(0);
-		w.u32(static_cast<uint32_t>(audio_duration));
+		w.time(version, audio_duration);
 		w.zeros(8);
 		w.u16(0);      /* layer */
 		w.u16(0);      /* alternate group */
@@ -503,21 +520,22 @@ std::vector<uint8_t> Mp4Sink::buildMoov() const
 
 		/* skips the samples the decoder needs to settle (Opus pre-skip) */
 		size_t edts = w.begin("edts");
-		size_t elst = w.beginFull("elst", 0, 0);
+		size_t elst = w.beginFull("elst", version, 0);
 		w.u32(1);
-		w.u32(static_cast<uint32_t>(audio_duration));
-		w.u32(static_cast<uint32_t>(audio_pre_skip)); /* media time */
-		w.u32(0x00010000);                            /* rate 1.0 */
+		w.time(version, audio_duration);
+		w.time(version, audio_pre_skip); /* media time */
+		w.u32(0x00010000);               /* rate 1.0 */
 		w.end(elst);
 		w.end(edts);
 
 		size_t amdia = w.begin("mdia");
 
-		size_t amdhd = w.beginFull("mdhd", 0, 0);
-		w.u32(0);
-		w.u32(0);
+		version = version_for(audio_total);
+		size_t amdhd = w.beginFull("mdhd", version, 0);
+		w.time(version, 0);
+		w.time(version, 0);
 		w.u32(kAudioTimescale);
-		w.u32(static_cast<uint32_t>(audio_total));
+		w.time(version, audio_total);
 		w.u16(0x55C4);
 		w.u16(0);
 		w.end(amdhd);

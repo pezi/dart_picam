@@ -8,7 +8,8 @@ the latest photo while the browser continues showing live video.
 Tap **Finish & save AVI** to export a 10 fps Motion JPEG movie. Each session
 has its own `~/printer_monitor/print_…/` directory with the original
 `step_…jpg` files and `print.avi`. Leave room for both copies. The shared
-AVI writer has a 2 GB limit, so use a longer interval for multi-day prints.
+AVI writer has a 2 GB limit, where the film ends; all photos are kept. Use a
+longer interval for multi-day prints.
 A failed export can be retried before starting the next session.
 
 The read-only browser shows elapsed time, session state, photo count and

@@ -165,14 +165,21 @@ class ScannerPageState extends State<ScannerPage> {
     if (busy || value == mode) {
       return;
     }
-    setState(() => mode = value);
+    final previous = mode;
+    setState(() {
+      mode = value;
+      message = null;
+    });
     final jpeg = photo;
     if (jpeg != null) {
       setState(() => busy = true);
       try {
         await scanBytes(jpeg);
       } catch (e) {
+        // the scan on the disk and on the screen is still the previous one
+        mode = previous;
         message = 'The scan did not work: $e';
+        stdout.writeln(message);
       }
       if (mounted) {
         setState(() => busy = false);
@@ -346,6 +353,11 @@ class ScannerPageState extends State<ScannerPage> {
                 SizedBox(height: 24 * u),
                 _modeChoice(),
                 const Spacer(),
+                if (message != null)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: 14 * u),
+                    child: DemoText(message!, size: 19, color: DemoColors.dim),
+                  ),
                 DemoButton(
                   key: const ValueKey('save'),
                   label: 'Save',

@@ -29,7 +29,7 @@ do. For an MP4, on a computer with ffmpeg:
 ffmpeg -i timelapse.avi -c:v libx264 -pix_fmt yuv420p timelapse.mp4
 ```
 
-A film can be 2 GB at most, about 3000 photos of 1920x1080.
+A film can be 2 GB at most, about 3000 photos of 1920x1080, and ends there.
 
 ## 🏗️ Getting it running
 

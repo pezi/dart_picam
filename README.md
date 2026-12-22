@@ -27,7 +27,7 @@ with `dart:ffi`.
 * **Controls**: brightness, contrast, saturation, sharpness, exposure time,
   gain, white balance, zoom, flip, focus
 * **USB webcams** through the same API, see [USB webcams](#usb-webcams)
-* No preview window: the package is made for systems without a desktop
+* Runs without a desktop or in a [Flutter Linux window](#desktop---flutter-snap-version)
 
 ```dart
 import 'package:dart_picam/dart_picam.dart';
@@ -619,6 +619,65 @@ by e-mail to an address typed on its own on-screen keyboard.
 | [flutter_pi_weather_camera](example/flutter_pi_weather_camera) | Overlay live BME680 readings and 24-hour weather trends on outdoor photos |
 
 They share [picam_demo_kit](example/picam_demo_kit).
+
+## Desktop - Flutter Snap version
+
+The [camera demo](example/flutter_pi_camera) also runs in a regular Linux
+window. On a Raspberry Pi 4 with an IMX219, **all three preview modes held
+30 fps**, including during video recording. The flutter-pi GPU preview used
+the least CPU. Choose the desktop build when you want to use the camera
+alongside other applications.
+
+### Performance comparison
+
+These are release builds of the same camera demo on 64-bit Raspberry Pi OS
+Trixie with a physical 1920 × 1080 HDMI display at 60 Hz. The camera supplied
+640 × 480 frames. The desktop build used Flutter 3.50.4 from the stable Snap
+channel, Dart 3.14.4 and Wayland (labwc).
+
+| Camera demo | App surface | Live preview | App CPU | Resident memory |
+|---|---|---:|---:|---:|
+| flutter-pi, DMA-BUF texture | 1920 × 1080 | 30.0 fps | 19.0% | 122 MiB |
+| flutter-pi, CPU RGBA (`PICAM_DISABLE_TEXTURE=1`) | 1920 × 1080 | 30.0 fps | 49.9% | 118 MiB |
+| Flutter Desktop, CPU RGBA | 1280 × 720 | 30.0 fps | 66.7% | 159 MiB |
+
+CPU and memory are medians of three consecutive 10-second preview samples
+after an 8-second warm-up. CPU is process time from `/proc`, with 100% equal
+to one core. Memory is process RSS. Both exclude the desktop compositor
+and other processes. The window sizes and rendering backends differ, so
+these figures describe the tested setups. The two flutter-pi rows isolate
+the effect of changing the preview path.
+
+On Desktop, Impeller renders the UI with OpenGL ES. The camera widget
+uses its existing RGBA fallback because the DMA-BUF bridge requires
+flutter-pi's texture API. The FPS counter measures submitted textures or
+decoded images. In separate self-tests, each build saved a full-resolution
+JPEG and recorded an 89-frame MP4 over three seconds. GStreamer decoded
+all three videos. The preview measured 30.0 fps before, during and after
+recording in all three runs.
+
+### Desktop demo tests
+
+All 33 demos ran on HDMI. **31 passed on the first run, 32 passed after
+one retry.** A shared Linux release runner launched each demo's original
+Dart entry point in a separate process with its assets and native libraries.
+The tests used the real camera and simulated taps. The performance table
+above uses standalone camera builds.
+
+* **Photobooth** passed unchanged on retry. The first idle-reset test
+  could not find the Send button after taking a photo.
+* **Weather Camera** opened the preview, but the BME680 read failed on
+  I²C. Sensor readings and weather overlays remain unverified.
+* **Delayed Mirror** measured 1,000 ms and 3,000 ms at the two tested
+  settings. **Time-lapse** played its exported film at 12 fps without
+  dropping a frame.
+* **Face Detection** ran 17.7 inferences/s with 320 × 240 input and
+  no face in view. **Code Reader** scanned 1280 × 960 frames 4.5 times/s
+  with a 17 fps preview. These are sample processing rates from the
+  self-tests. Recognition accuracy was outside the scope of these tests.
+* **IP Camera** and **Printer Monitor** tested authentication and MJPEG
+  over loopback. **Video Doorbell** read GPIO 17 and used a simulated ring
+  and a local webhook. No external notification service was tested.
 
 ## ⏱️ How it works
 

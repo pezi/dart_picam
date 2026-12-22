@@ -147,45 +147,55 @@ class ControlsPageState extends State<ControlsPage> {
     }
   }
 
-  void _applyExposure() {
-    if (manualExposure) {
-      _camera.exposureTime = Duration(microseconds: shutterMicros.round());
-      _camera.analogueGain = gain;
-    } else {
+  /// Sets the camera first: a camera that refuses leaves the panel as it is.
+  void setManualExposure(bool manual) => _set(() {
+    if (!manual) {
       _camera.exposureTime = null;
       _camera.analogueGain = null;
+      manualExposure = false;
+      return;
     }
-  }
-
-  void setManualExposure(bool manual) => _set(() {
-    if (manual && !manualExposure) {
+    var shutter = shutterMicros;
+    var newGain = gain;
+    final m = metadata;
+    if (!manualExposure && m != null) {
       // start from what the automatic chose
-      final m = metadata;
-      if (m != null) {
-        shutterMicros = m.exposureTime.inMicroseconds.toDouble().clamp(
-          shutterRange.$1,
-          shutterRange.$2,
-        );
-        gain = m.analogueGain.clamp(gainRange.$1, gainRange.$2);
-      }
+      shutter = m.exposureTime.inMicroseconds.toDouble().clamp(
+        shutterRange.$1,
+        shutterRange.$2,
+      );
+      newGain = m.analogueGain.clamp(gainRange.$1, gainRange.$2);
     }
-    manualExposure = manual;
-    _applyExposure();
+    _camera.exposureTime = Duration(microseconds: shutter.round());
+    try {
+      _camera.analogueGain = newGain;
+    } on PicamException {
+      // a webcam can have the one without the other: not half manual
+      _camera.exposureTime = null;
+      rethrow;
+    }
+    shutterMicros = shutter;
+    gain = newGain;
+    manualExposure = true;
   });
 
   void setWhiteBalance(String choice) => _set(() {
-    whiteBalance = choice;
     if (choice == 'manual') {
+      var red = redGain;
+      var blue = blueGain;
       // start from what the automatic chose
       final m = metadata;
       if (m != null && m.colourGainRed > 0 && m.colourGainBlue > 0) {
-        redGain = m.colourGainRed.clamp(0.5, 4);
-        blueGain = m.colourGainBlue.clamp(0.5, 4);
+        red = m.colourGainRed.clamp(0.5, 4);
+        blue = m.colourGainBlue.clamp(0.5, 4);
       }
-      _camera.setColourGains(redGain, blueGain);
+      _camera.setColourGains(red, blue);
+      redGain = red;
+      blueGain = blue;
     } else {
       _camera.whiteBalance = WhiteBalance.values.byName(choice);
     }
+    whiteBalance = choice;
   });
 
   void reset() {
@@ -375,13 +385,16 @@ class ControlsPageState extends State<ControlsPage> {
                             1,
                             _shutter(shutterMicros),
                             (t) => _set(() {
-                              shutterMicros =
+                              final shutter =
                                   shutterRange.$1 *
                                   math.pow(
                                     shutterRange.$2 / shutterRange.$1,
                                     t,
                                   );
-                              _applyExposure();
+                              _camera.exposureTime = Duration(
+                                microseconds: shutter.round(),
+                              );
+                              shutterMicros = shutter;
                             }),
                           ),
                           _slider(
@@ -392,8 +405,8 @@ class ControlsPageState extends State<ControlsPage> {
                             gainRange.$2,
                             gain.toStringAsFixed(1),
                             (v) => _set(() {
+                              _camera.analogueGain = v;
                               gain = v;
-                              _applyExposure();
                             }),
                           ),
                         ] else ...[

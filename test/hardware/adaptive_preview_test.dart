@@ -1,4 +1,5 @@
 // Copyright (c) 2026, the dart_picam authors. BSD-style license, see LICENSE.
+@TestOn('linux')
 @Tags(['hardware'])
 library;
 

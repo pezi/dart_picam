@@ -71,7 +71,8 @@ enum {
 /* ---- events delivered to picam_event_cb --------------------------------- */
 enum {
 	PICAM_EVENT_FRAME = 1, /* a new preview frame is ready; arg = sequence */
-	PICAM_EVENT_ERROR = 2  /* asynchronous failure; arg = PICAM_ERR_* code */
+	PICAM_EVENT_ERROR = 2  /* asynchronous failure; arg = PICAM_ERR_* code,
+	                        * PICAM_ERR_NO_CAMERA when it was unplugged      */
 };
 
 /* ---- controls ----------------------------------------------------------- */
@@ -107,7 +108,7 @@ enum {
 
 /* PICAM_ABI_VERSION the library was built with. */
 PICAM_API int32_t picam_abi_version(void);
-/* Version of libpicam, for example "0.5.0". */
+/* Version of libpicam, for example "0.5.1". */
 PICAM_API const char *picam_version(void);
 /* Version of the libcamera library in use. */
 PICAM_API const char *picam_libcamera_version(void);
@@ -186,7 +187,8 @@ PICAM_API int32_t picam_start(picam_t *h);
 /* Stops the camera. An active recording is finished first. */
 PICAM_API int32_t picam_stop(picam_t *h);
 /* out: bit 0 = configured, bit 1 = running, bit 2 = recording,
- * bit 3 = recording paused, bit 4 = recording has encoded video. */
+ * bit 3 = recording paused, bit 4 = recording has encoded video. The state is
+ * the one the last finished call left; this never waits for a running call. */
 PICAM_API int32_t picam_get_state(picam_t *h, int32_t *out);
 
 /* ---- controls and metadata ---------------------------------------------- */
@@ -222,7 +224,10 @@ typedef struct {
 	uint32_t width;            /* 0 = full sensor resolution                  */
 	uint32_t height;
 	int32_t quality;           /* 1 .. 100, 0 = 93                            */
-	int32_t settle_timeout_ms; /* max wait for auto exposure, 0 = 2000        */
+	int32_t settle_timeout_ms; /* max wait for auto exposure, 0 = 2000. The
+	                            * time of a manual exposure comes on top, and
+	                            * up to 4 s when the white balance returns
+	                            * from manual gains to automatic              */
 	int32_t restore;           /* != 0: return to the previous configuration  */
 } picam_still_opts_t;
 

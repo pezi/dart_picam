@@ -57,18 +57,25 @@ void main() {
     expect(log.scans, hasLength(2));
   });
 
-  test('another code is a new scan at once, and so is the first again', () {
+  test('two codes in the picture are two scans, however they alternate', () {
     final log = newLog();
-    log.add(qr);
-    later(200);
-    expect(log.add(ean), isNotNull);
-    later(200);
     expect(log.add(qr), isNotNull);
+    later(200);
+    expect(log.add(ean), isNotNull, reason: 'another code counts at once');
+    for (var i = 0; i < 40; i++) {
+      later(200);
+      expect(log.add(i.isEven ? qr : ean), isNull);
+    }
     expect(log.scans.map((s) => s.code.text), [
-      'https://example.org',
       '4012345678901',
       'https://example.org',
     ]);
+    // the first goes away, the second stays
+    for (var i = 0; i < 16; i++) {
+      later(200);
+      expect(log.add(ean), isNull);
+    }
+    expect(log.add(qr), isNotNull);
   });
 
   test('the outline goes after three pictures without the code', () {

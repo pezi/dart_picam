@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:picam_demo_kit/picam_demo_kit.dart';
 
 class _Camera extends Fake implements PiCamera {
-  final stream = StreamController<CameraFrame>.broadcast(sync: true);
+  var stream = StreamController<CameraFrame>.broadcast(sync: true);
   bool available = true;
   bool deliver = true;
   int released = 0, attempts = 0, detached = 0, submitted = 0;
@@ -222,4 +222,38 @@ void main() {
       picture.texture.value = null;
     },
   );
+
+  test('a stream that ended is started again', () async {
+    final errors = <Object>[];
+    picture.onError = errors.add;
+    camera.emit();
+    expect(picture.texture.value, isNotNull);
+    final ended = camera.stream;
+    camera.stream = StreamController<CameraFrame>.broadcast(sync: true);
+    ended.addError('unplugged');
+    await ended.close();
+    expect(errors, ['unplugged']);
+    expect(picture.isRunning, isFalse);
+    expect(picture.texture.value, isNull);
+    await Future<void>.delayed(
+      LivePicture.retryDelay + const Duration(milliseconds: 200),
+    );
+    expect(picture.isRunning, isTrue);
+    camera.emit();
+    expect(picture.texture.value, isNotNull);
+  });
+
+  test('stop() ends the attempts to start again', () async {
+    final ended = camera.stream;
+    camera.stream = StreamController<CameraFrame>.broadcast(sync: true);
+    await ended.close();
+    await picture.stop();
+    await Future<void>.delayed(
+      LivePicture.retryDelay + const Duration(milliseconds: 200),
+    );
+    expect(picture.isRunning, isFalse);
+    // and start() works at once
+    picture.start();
+    expect(picture.isRunning, isTrue);
+  });
 }

@@ -75,8 +75,13 @@ class _BoothState extends State<_Booth> {
         // 0 is the first camera; a USB webcam comes after the Pi camera
         int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
       );
-      if (_settings.rotate) {
-        await camera.flip(horizontal: true, vertical: true);
+      try {
+        if (_settings.rotate) {
+          await camera.flip(horizontal: true, vertical: true);
+        }
+      } catch (_) {
+        await camera.dispose();
+        rethrow;
       }
       if (!mounted) {
         await camera.dispose();

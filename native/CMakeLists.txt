@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(picam VERSION 0.5.0 LANGUAGES CXX)
+project(picam VERSION 0.5.1 LANGUAGES CXX)
 
 # libcamera's public headers need C++20 (std::span).
 set(CMAKE_CXX_STANDARD 20)
@@ -100,7 +100,8 @@ if(BUILD_TESTING)
   add_executable(recording_controls_test test/recording_controls_test.cpp)
   target_link_libraries(recording_controls_test PRIVATE PkgConfig::LIBCAMERA)
   add_executable(raw_file_sink_test test/raw_file_sink_test.cpp src/video_sink.cpp)
-  foreach(test preview_test recording_controls_test raw_file_sink_test)
+  add_executable(mp4_sink_test test/mp4_sink_test.cpp src/video_sink.cpp)
+  foreach(test preview_test recording_controls_test raw_file_sink_test mp4_sink_test)
     target_include_directories(${test} PRIVATE src include)
     add_test(NAME ${test} COMMAND ${test})
     set_tests_properties(${test} PROPERTIES TIMEOUT 30)

@@ -83,3 +83,59 @@ class Clip {
     return clips;
   }
 }
+
+/// Deletes the oldest of [clips] (newest first) until there are no more than
+/// [maxClips] and at least [minFree] bytes are free. Returns those that are
+/// left. [freeBytes] returns `null` when the free space is not known.
+///
+/// When something else fills the disk, so that not even all clips together
+/// would make enough room, none is deleted for it.
+List<Clip> pruneClips(
+  List<Clip> clips, {
+  required int maxClips,
+  required int minFree,
+  required int? Function() freeBytes,
+}) {
+  final left = [...clips];
+  while (left.length > maxClips) {
+    left.last.delete();
+    left.removeLast();
+  }
+  final free = freeBytes();
+  if (free == null || free >= minFree) {
+    return left;
+  }
+  final total = left.fold(0, (sum, clip) => sum + clip.bytes);
+  if (free + total < minFree) {
+    return left;
+  }
+  var room = free;
+  while (left.isNotEmpty && room < minFree) {
+    room += left.last.bytes;
+    left.last.delete();
+    left.removeLast();
+  }
+  return left;
+}
+
+/// The bytes a program can still write to the disk with [directory], or
+/// `null` when that cannot be found out.
+int? freeBytes(String directory) {
+  try {
+    final result = Process.runSync(
+      'df',
+      ['-Pk', directory],
+      environment: {'LC_ALL': 'C'},
+    );
+    // Filesystem 1024-blocks Used Available Capacity Mounted on
+    final fields = '${result.stdout}'
+        .trim()
+        .split('\n')
+        .last
+        .split(RegExp(r'\s+'));
+    final kilobytes = fields.length > 3 ? int.tryParse(fields[3]) : null;
+    return result.exitCode == 0 && kilobytes != null ? kilobytes * 1024 : null;
+  } on ProcessException {
+    return null;
+  }
+}

@@ -70,6 +70,9 @@ class MotionCameraPageState extends State<MotionCameraPage> {
   );
   final String directory = demoDirectory('motion_clips');
   final int maxClips = demoInt('MAX_CLIPS', 200, min: 1);
+
+  /// Bytes that stay free on the disk.
+  final int minFree = demoInt('MIN_FREE_MB', 200, min: 0) * 1000000;
   final Stopwatch _clock = Stopwatch()..start();
 
   bool armed = true;
@@ -89,6 +92,7 @@ class MotionCameraPageState extends State<MotionCameraPage> {
   bool recording = false;
   int _recordingSince = 0;
   Future<void>? _starting;
+  bool _stopping = false;
   Timer? _ticker;
 
   // statistics for the self test
@@ -101,6 +105,7 @@ class MotionCameraPageState extends State<MotionCameraPage> {
   void initState() {
     super.initState();
     clips = Clip.load(directory);
+    _makeRoom();
     picture
       ..onFrame = _onFrame
       ..onError = ((e) => _say('Camera: $e'))
@@ -136,6 +141,9 @@ class MotionCameraPageState extends State<MotionCameraPage> {
     if (!armed) {
       return;
     }
+    if (_stopping) {
+      return; // the camera still finishes the last clip
+    }
     switch (trigger.add(_clock.elapsedMicroseconds, area)) {
       case TriggerEvent.start:
         _startClip(frame);
@@ -148,6 +156,13 @@ class MotionCameraPageState extends State<MotionCameraPage> {
   /// Saves [frame] as the still picture of a new clip and starts the
   /// recording.
   void _startClip(CameraFrame frame) {
+    _makeRoom();
+    final free = freeBytes(directory);
+    if (free != null && free < minFree) {
+      trigger.cancel(_clock.elapsedMicroseconds);
+      _say('No recording: the disk is almost full');
+      return;
+    }
     final clip = Clip('$directory/clip_${timeStamp()}', DateTime.now());
     try {
       Directory(directory).createSync(recursive: true);
@@ -200,9 +215,18 @@ class MotionCameraPageState extends State<MotionCameraPage> {
 
   Future<void> _stopClip() async {
     final clip = current;
-    if (clip == null) {
+    if (clip == null || _stopping) {
       return;
     }
+    _stopping = true;
+    try {
+      await _finishClip(clip);
+    } finally {
+      _stopping = false;
+    }
+  }
+
+  Future<void> _finishClip(Clip clip) async {
     // a clip can end while the camera is still starting it
     await _starting;
     _ticker?.cancel();
@@ -218,19 +242,44 @@ class MotionCameraPageState extends State<MotionCameraPage> {
         frames: stats.frames,
       )..save();
       clips = [finished, ...clips];
-      // an unattended camera must not fill the disk
-      while (clips.length > maxClips) {
-        clips.removeLast().delete();
-      }
     } catch (e) {
       _say('The recording could not be finished: $e');
+      // most likely the disk is full: a broken video must not stay on it
+      try {
+        clip.delete();
+      } on FileSystemException catch (e) {
+        stdout.writeln('could not delete ${clip.base}: ${e.message}');
+      }
     }
+    _makeRoom();
     detector.reset();
     if (mounted) {
       setState(() {
         recording = false;
         current = null;
       });
+    }
+  }
+
+  /// An unattended camera must not fill the disk: deletes the oldest clips,
+  /// those over [maxClips] and as many as it takes to keep [minFree] free.
+  void _makeRoom() {
+    try {
+      final before = clips.length;
+      clips = pruneClips(
+        clips,
+        maxClips: maxClips,
+        minFree: minFree,
+        freeBytes: () => freeBytes(directory),
+      );
+      if (selected != null && !clips.contains(selected)) {
+        selected = null;
+      }
+      if (clips.length < before) {
+        stdout.writeln('deleted ${before - clips.length} old clip(s)');
+      }
+    } on FileSystemException catch (e) {
+      stdout.writeln('could not delete old clips: ${e.message}');
     }
   }
 

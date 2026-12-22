@@ -46,6 +46,7 @@ class _PicamPreviewState extends State<PicamPreview> {
   ui.Image? _image;
   int? _texture;
   Timer? _timer;
+  Timer? _restart;
   int _attempts = 0;
   CameraConfig? _attemptConfig;
   final _sinceAttempt = Stopwatch();
@@ -78,17 +79,30 @@ class _PicamPreviewState extends State<PicamPreview> {
   }
 
   void _listen() {
+    _restart?.cancel();
     _attempts = 0;
     _fpsWatch
       ..reset()
       ..start();
     _shown = 0;
-    _subscription = widget.camera
+    late final StreamSubscription<CameraFrame> subscription;
+    subscription = widget.camera
         .frames(size: widget.size)
         .listen(
           _onFrame,
           onError: (Object error) => widget.onError?.call(error),
+          onDone: () => _ended(subscription),
         );
+    _subscription = subscription;
+  }
+
+  /// The camera could not start, or it was unplugged: tries again.
+  void _ended(StreamSubscription<CameraFrame> subscription) {
+    if (!mounted || !identical(subscription, _subscription)) return;
+    setState(() => _detach(widget.camera));
+    _restart = Timer(const Duration(seconds: 3), () {
+      if (mounted && !widget.camera.isDisposed) _listen();
+    });
   }
 
   void _onFrame(CameraFrame frame) {
@@ -178,6 +192,7 @@ class _PicamPreviewState extends State<PicamPreview> {
 
   @override
   void dispose() {
+    _restart?.cancel();
     _detach(widget.camera);
     _subscription?.cancel();
     _image?.dispose();

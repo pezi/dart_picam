@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// The images are decoded one after the other at [decodeWidth]. When the
 /// device is too slow for [fps], frames are left out and the film keeps its
-/// speed.
+/// speed. An image that cannot be read is left out as well.
 class FramePlayer extends StatefulWidget {
   const FramePlayer({
     super.key,
@@ -68,9 +68,11 @@ class FramePlayerState extends State<FramePlayer> {
       bytes,
       targetWidth: widget.decodeWidth,
     );
-    final frame = await codec.getNextFrame();
-    codec.dispose();
-    return frame.image;
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   Future<void> _play() async {
@@ -85,24 +87,34 @@ class FramePlayerState extends State<FramePlayer> {
     final watch = Stopwatch()..start();
     var index = 0;
     for (;;) {
-      final image = await _decode(frames[index]);
+      ui.Image? image;
+      try {
+        image = await _decode(frames[index]);
+      } catch (e) {
+        // damaged by a power cut, or deleted
+        debugPrint('cannot show ${frames[index]}: $e');
+      }
       if (!mounted || generation != _generation) {
-        image.dispose();
+        image?.dispose();
         return;
       }
       final due = (index * micros).round() - watch.elapsedMicroseconds;
       if (due > 0) {
         await Future<void>.delayed(Duration(microseconds: due));
         if (!mounted || generation != _generation) {
-          image.dispose();
+          image?.dispose();
           return;
         }
       }
-      final previous = _image;
-      setState(() => _image = image);
-      previous?.dispose();
-      shown++;
-      widget.onFrame?.call(index);
+      if (image == null) {
+        skipped++;
+      } else {
+        final previous = _image;
+        setState(() => _image = image);
+        previous?.dispose();
+        shown++;
+        widget.onFrame?.call(index);
+      }
       // the next frame, or a later one when decoding took too long
       var next = (watch.elapsedMicroseconds / micros).floor() + 1;
       if (next <= index) {

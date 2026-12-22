@@ -17,6 +17,9 @@ class LivePicture {
   final PiCamera camera;
   final Resolution size;
   final double? fps;
+
+  /// The pause before a preview that failed is started again.
+  static const retryDelay = Duration(seconds: 3);
   final image = ValueNotifier<ui.Image?>(null);
   final texture = ValueNotifier<({int id, int width, int height})?>(null);
   final shownFps = ValueNotifier<double>(0);
@@ -51,6 +54,7 @@ class LivePicture {
   int _attempts = 0;
   CameraConfig? _config;
   Timer? _timer;
+  Timer? _restart;
   Completer<ui.Image>? _snapshot;
 
   bool get isRunning => _subscription != null;
@@ -61,14 +65,37 @@ class LivePicture {
 
   void start() {
     if (isRunning || _disposed) return;
+    _restart?.cancel();
     _resetRate();
     _attempts = 0;
-    _subscription = camera
+    late final StreamSubscription<CameraFrame> subscription;
+    subscription = camera
         .frames(size: size, fps: fps)
-        .listen(_receive, onError: (Object e) => onError?.call(e));
+        .listen(
+          _receive,
+          onError: (Object e) => onError?.call(e),
+          onDone: () => _ended(subscription),
+        );
+    _subscription = subscription;
+  }
+
+  /// The camera ended the stream: it could not start, or it was unplugged.
+  /// Tries again after [retryDelay] until [stop] is called.
+  void _ended(StreamSubscription<CameraFrame> subscription) {
+    if (!identical(subscription, _subscription)) return;
+    _subscription = null;
+    _generation++;
+    _detach();
+    _snapshot?.completeError(StateError('Preview stopped'));
+    _snapshot = null;
+    if (_disposed || camera.isDisposed) return;
+    _restart = Timer(retryDelay, () {
+      if (!camera.isDisposed) start();
+    });
   }
 
   Future<void> stop() async {
+    _restart?.cancel();
     final subscription = _subscription;
     _subscription = null;
     _generation++;

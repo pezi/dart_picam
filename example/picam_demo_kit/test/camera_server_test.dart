@@ -158,4 +158,35 @@ void main() {
       );
     },
   );
+
+  test('wrong passwords in a row make an address wait', () async {
+    await start();
+    Future<int> guess(String? password) async {
+      final req = await client.get('127.0.0.1', server.port, '/status.json');
+      if (password != null) {
+        final login = base64.encode(utf8.encode('camera:$password'));
+        req.headers.set('Authorization', 'Basic $login');
+      }
+      final response = await req.close();
+      await response.drain<void>();
+      return response.statusCode;
+    }
+
+    // a browser asking without a password is not a guess
+    for (var i = 0; i < 2 * CameraServer.freeAttempts; i++) {
+      expect(await guess(null), 401);
+    }
+    // the right password starts the count again
+    for (var i = 1; i < CameraServer.freeAttempts; i++) {
+      expect(await guess('wrong'), 401);
+    }
+    expect(await guess(server.password), 200);
+    for (var i = 0; i < CameraServer.freeAttempts; i++) {
+      expect(await guess('wrong'), 401);
+    }
+    expect(await guess('wrong'), 429);
+    expect(await guess(server.password), 429);
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await guess(server.password), 200);
+  });
 }

@@ -28,6 +28,11 @@ class CameraServer {
   final String password;
   final bool shortPassword;
   HttpServer? _server;
+
+  /// After this many wrong passwords in a row an address has to wait.
+  static const freeAttempts = 10;
+  static const _maxWait = Duration(minutes: 5);
+  final _failures = <String, ({int count, DateTime until})>{};
   final _sockets = <Socket>{};
   int viewers = 0;
   int get port => _server!.port;
@@ -82,7 +87,22 @@ class CameraServer {
       );
     var streaming = false;
     try {
-      if (request.headers.value('authorization') != authorization) {
+      final client = request.connectionInfo?.remoteAddress.address ?? '';
+      final offered = request.headers.value('authorization');
+      final wait = _failures[client]?.until.difference(DateTime.now());
+      if (offered != null && wait != null && wait > Duration.zero) {
+        // not even the right password, or guessing would go on unhindered
+        res.statusCode = HttpStatus.tooManyRequests;
+        res.headers.set('Retry-After', '${wait.inSeconds + 1}');
+        return;
+      }
+      if (offered == authorization) {
+        _failures.remove(client);
+      } else {
+        // a browser first asks without a password: that is not a guess
+        if (offered != null) {
+          _failed(client);
+        }
         res.statusCode = HttpStatus.unauthorized;
         res.headers.set(
           'WWW-Authenticate',
@@ -172,6 +192,24 @@ class CameraServer {
         } catch (_) {}
       }
     }
+  }
+
+  /// Counts a wrong password. From [freeAttempts] on the time an address has
+  /// to wait doubles with each further one, up to [_maxWait].
+  void _failed(String client) {
+    final now = DateTime.now();
+    // forget old ones, so that the list stays small
+    _failures.removeWhere((_, f) => now.difference(f.until) > _maxWait * 2);
+    final count = (_failures[client]?.count ?? 0) + 1;
+    var wait = Duration.zero;
+    if (count >= freeAttempts) {
+      wait = Duration(seconds: 1 << min(count - freeAttempts, 9));
+      if (wait > _maxWait) {
+        wait = _maxWait;
+      }
+      stderr.writeln('Camera login refused $count times for $client');
+    }
+    _failures[client] = (count: count, until: now.add(wait));
   }
 
   // HttpResponse.done can stay pending for an endless multipart response.

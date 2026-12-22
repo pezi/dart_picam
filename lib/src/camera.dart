@@ -113,7 +113,9 @@ class _Response {
   int code = picamOk;
   String error = '';
 
+  // open
   int handle = 0;
+  String infoJson = '';
 
   // configure
   int mainWidth = 0;
@@ -150,8 +152,25 @@ _Response _execute(_Request r) {
       } finally {
         calloc.free(out);
       }
+      if (response.code == picamOk) {
+        // read here too: it asks the system for encoders and microphones
+        final json = calloc<Pointer<Utf8>>();
+        try {
+          response.code = b.cameraInfoJson(r.index, 1, json);
+          if (response.code == picamOk) {
+            response.infoJson = json.value.toDartString();
+            b.free(json.value.cast());
+          }
+        } finally {
+          calloc.free(json);
+        }
+      }
       if (response.code != picamOk) {
         response.error = b.globalLastError().toDartString();
+        if (response.handle != 0) {
+          // without its description the camera must not stay in use
+          b.close(Pointer<PicamHandle>.fromAddress(response.handle));
+        }
       }
       return response;
     case _Op.configure:
@@ -312,7 +331,13 @@ class PiCamera {
       if (code != picamOk) {
         throwGlobalError(code);
       }
-      return _opened(out.value, index);
+      try {
+        return PiCamera._(out.value, _queryInfo(index));
+      } catch (_) {
+        // without its description the camera must not stay in use
+        bindings.close(out.value);
+        rethrow;
+      }
     } finally {
       calloc.free(out);
     }
@@ -322,14 +347,9 @@ class PiCamera {
   static Future<PiCamera> openAsync([int index = 0]) async {
     final request = _Request(loadedLibraryPath, 0, _Op.open)..index = index;
     final response = await _run(request);
-    return _opened(Pointer<PicamHandle>.fromAddress(response.handle), index);
-  }
-
-  /// The camera behind a new [handle]. When its description cannot be read
-  /// the handle is closed again, so the camera does not stay in use.
-  static PiCamera _opened(Pointer<PicamHandle> handle, int index) {
+    final handle = Pointer<PicamHandle>.fromAddress(response.handle);
     try {
-      return PiCamera._(handle, _queryInfo(index));
+      return PiCamera._(handle, CameraInfo.fromJson(response.infoJson));
     } catch (_) {
       bindings.close(handle);
       rethrow;
@@ -399,6 +419,9 @@ class PiCamera {
   bool get isDisposed => _disposed;
 
   /// Whether the camera is delivering frames.
+  ///
+  /// This and the other state getters never wait: while an operation such as
+  /// [takePhoto] is in progress they tell the state from before it.
   bool get isRunning => _state & picamStateRunning != 0;
 
   /// Whether a recording is in progress.
@@ -416,6 +439,11 @@ class PiCamera {
 
   /// Failures during a recording, e.g. a full disk or a lost microphone.
   /// They are reported whether or not [frames] is listened to.
+  ///
+  /// [PicamErrorCode.noCamera] means that a USB camera was unplugged during a
+  /// recording or while [frames] was listened to. The frame stream then
+  /// reports it as well and ends. Dispose the camera and open it again once
+  /// it is back.
   Stream<PicamException> get errors => _errors.stream;
 
   int get _state {
@@ -450,22 +478,18 @@ class PiCamera {
 
   /// Applies [config]. A running camera is restarted with the new
   /// configuration. Not possible while recording.
+  ///
+  /// When the camera refuses [config] the future completes with the error,
+  /// and the camera goes on with the configuration it had before.
   Future<void> configure(CameraConfig config) => _synchronized(() async {
         _check();
         if (isRecording) {
           throw PicamException(PicamErrorCode.busy,
               'stop the recording before changing the configuration');
         }
-        final wasRunning = isRunning;
-        if (wasRunning) {
-          await _stop();
-        }
+        await _reconfigure(config);
         _hflip = config.hflip;
         _vflip = config.vflip;
-        await _configure(config);
-        if (wasRunning) {
-          await _start();
-        }
       });
 
   /// Starts the camera, with a 640 x 480 preview configuration if it was
@@ -499,21 +523,44 @@ class PiCamera {
           throw PicamException(
               PicamErrorCode.busy, 'cannot flip the image while recording');
         }
-        _hflip = horizontal ?? _hflip;
-        _vflip = vertical ?? _vflip;
+        final hflip = horizontal ?? _hflip;
+        final vflip = vertical ?? _vflip;
         final active = _active;
-        if (active == null) {
-          return;
+        if (active != null) {
+          await _reconfigure(active.copyWith(hflip: hflip, vflip: vflip));
         }
-        final wasRunning = isRunning;
-        if (wasRunning) {
-          await _stop();
-        }
-        await _configure(active.copyWith(hflip: _hflip, vflip: _vflip));
-        if (wasRunning) {
-          await _start();
-        }
+        _hflip = hflip;
+        _vflip = vflip;
       });
+
+  /// Switches to [config], and starts the camera if it was running or with
+  /// [start]. If that fails, the previous configuration is restored, so that
+  /// a running preview survives.
+  Future<void> _reconfigure(CameraConfig config, {bool start = false}) async {
+    final previous = _active;
+    final wasRunning = isRunning;
+    if (wasRunning) {
+      await _stop();
+    }
+    try {
+      await _configure(config);
+      if (wasRunning || start) {
+        await _start();
+      }
+    } catch (_) {
+      if (previous != null) {
+        try {
+          await _configure(previous);
+          if (wasRunning) {
+            await _start();
+          }
+        } catch (_) {
+          // the first error is the one that tells what went wrong
+        }
+      }
+      rethrow;
+    }
+  }
 
   Future<void> _configure(CameraConfig config) async {
     final request = _request(_Op.configure)
@@ -529,6 +576,8 @@ class PiCamera {
       ..hflip = config.hflip
       ..vflip = config.vflip
       ..bufferCount = config.bufferCount;
+    // a failure leaves the camera without any configuration
+    _active = null;
     final r = await _run(request);
     _active = CameraConfig(
       useCase: config.useCase,
@@ -574,7 +623,9 @@ class PiCamera {
   ///
   /// By default the photo has the full resolution of the sensor; [size]
   /// selects a smaller one. The camera waits up to [settleTimeout] for the
-  /// auto exposure to settle. A running preview pauses for the capture and
+  /// auto exposure to settle; the time a long [exposureTime] needs is added
+  /// to that. The first photo after manual colour gains were switched back to
+  /// automatic also waits for the white balance, up to 4 seconds more. A running preview pauses for the capture and
   /// continues afterwards. During a recording (even while paused), this
   /// instead saves a live frame without stopping the video. Omit [size]
   /// or specify the actual video resolution. Other sizes fail with
@@ -622,10 +673,11 @@ class PiCamera {
           ..quality = quality
           ..settleTimeoutMs = settleTimeout.inMilliseconds
           ..restore = true);
-        await _stopIfIdle();
         // the native buffer is freed when the list is garbage collected
-        return Pointer<Uint8>.fromAddress(r.dataAddress)
+        final data = Pointer<Uint8>.fromAddress(r.dataAddress)
             .asTypedList(r.dataSize, finalizer: bindings.freePointer.cast());
+        await _stopIfIdle();
+        return data;
       });
 
   /// The native mode switch keeps the flips of the current configuration;
@@ -663,14 +715,14 @@ class PiCamera {
         if (wasRunning) {
           await _stop();
         }
-        await _configure(CameraConfig(
-            useCase: CameraUseCase.still,
-            size: size,
-            hflip: _hflip,
-            vflip: _vflip));
-        await _start();
         final paths = <String>[];
         try {
+          await _configure(CameraConfig(
+              useCase: CameraUseCase.still,
+              size: size,
+              hflip: _hflip,
+              vflip: _vflip));
+          await _start();
           for (var i = 0; i < count; i++) {
             final started = DateTime.now();
             final file = numberedPath(path, i + 1);
@@ -776,21 +828,19 @@ class PiCamera {
                   previewSize.height > videoSize.height)) {
             previewSize = videoSize;
           }
-          if (running) {
-            await _stop();
-          }
           // what configure() chose for videos stays as it is
-          await _configure(CameraConfig(
-            useCase: CameraUseCase.video,
-            size: videoSize,
-            previewSize: previewSize,
-            sensorMode: isVideo ? active.sensorMode : null,
-            fps: fps ?? (isVideo ? active.fps : null),
-            hflip: _hflip,
-            vflip: _vflip,
-            bufferCount: isVideo ? active.bufferCount : 0,
-          ));
-          await _start();
+          await _reconfigure(
+              CameraConfig(
+                useCase: CameraUseCase.video,
+                size: videoSize,
+                previewSize: previewSize,
+                sensorMode: isVideo ? active.sensorMode : null,
+                fps: fps ?? (isVideo ? active.fps : null),
+                hflip: _hflip,
+                vflip: _vflip,
+                bufferCount: isVideo ? active.bufferCount : 0,
+              ),
+              start: true);
         }
         // set first, so that a failure right at the start reaches [errors]
         _recordingPath = path;
@@ -960,17 +1010,15 @@ class PiCamera {
         // a running preview keeps its size when only the frame rate differs
         final previewSize =
             size ?? (running ? active?.previewSize : null) ?? Resolution.vga;
-        if (running) {
-          await _stop();
-        }
-        await _configure(CameraConfig(
-          useCase: CameraUseCase.preview,
-          size: previewSize,
-          fps: fps,
-          hflip: _hflip,
-          vflip: _vflip,
-        ));
-        await _start();
+        await _reconfigure(
+            CameraConfig(
+              useCase: CameraUseCase.preview,
+              size: previewSize,
+              fps: fps,
+              hflip: _hflip,
+              vflip: _vflip,
+            ),
+            start: true);
       }
       _syncEvents();
       _deliverFrame();
@@ -1037,6 +1085,10 @@ class PiCamera {
       _deliverFrame();
     } else if (event == picamEventError) {
       final code = PicamErrorCode.fromValue(arg);
+      if (code == PicamErrorCode.noCamera) {
+        _onUnplugged();
+        return;
+      }
       _errors.add(PicamException(
           code,
           code == PicamErrorCode.audio
@@ -1044,6 +1096,26 @@ class PiCamera {
                   'without it'
               : 'the recording failed; stop it for details'));
     }
+  }
+
+  /// No frame arrives any more: ends the frame stream with the reason.
+  void _onUnplugged() {
+    final error =
+        PicamException(PicamErrorCode.noCamera, 'the camera was disconnected');
+    _errors.add(error);
+    final controller = _frames?.controller;
+    if (controller == null) {
+      return; // a recording: the application stops it
+    }
+    _frames = null;
+    controller.addError(error);
+    controller.close();
+    _synchronized(() async {
+      if (!_disposed) {
+        _syncEvents();
+        await _stopIfIdle();
+      }
+    }).ignore();
   }
 
   void _deliverFrame() {

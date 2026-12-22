@@ -27,8 +27,9 @@ A clip is three files in `~/motion_clips`: `clip_<date_time>.mp4`
   and **ends** when nothing moved for 4 seconds, or after 60 seconds
   ([lib/motion_trigger.dart](lib/motion_trigger.dart), pure Dart with unit
   tests). For 2 seconds after a recording motion is ignored.
-* **At most 200 clips** are kept; older ones are deleted, so that an
-  unattended camera does not fill the disk.
+* **At most 200 clips** are kept, and 200 MB of the disk stay free; older
+  clips are deleted for that, so that an unattended camera does not fill the
+  disk. When other files fill it, no clip is deleted and nothing is recorded.
 
 It reacts to anything that changes the picture: also to light that is
 switched on, to a cloud passing the sun, and to noise in a dark room at
@@ -64,6 +65,7 @@ cd flutter_pi_motion_camera
 | `PICAM_DEMO_QUIET` | seconds without motion that end a clip | 4 |
 | `PICAM_DEMO_MAX_LENGTH` | longest clip in seconds | 60 |
 | `PICAM_DEMO_MAX_CLIPS` | clips kept | 200 |
+| `PICAM_DEMO_MIN_FREE_MB` | megabytes of the disk that stay free, `0` for no limit | 200 |
 | `PICAM_DEMO_ROTATE` | `180` for a camera mounted upside down | off |
 | `PICAM_DEMO_CAMERA` | number of the camera, e.g. `1` for a USB webcam beside a Pi camera | `0` |
 | `PICAM_DEMO_DIR` | where the clips are saved | `~/motion_clips` |

@@ -5,6 +5,7 @@
 // Tests against a real camera. Run on the Raspberry Pi:
 //   dart test -t hardware --concurrency=1
 
+@TestOn('linux')
 @Tags(['hardware'])
 library;
 
@@ -119,6 +120,100 @@ void main() {
       await camera.capturePhoto(size: Resolution.vga);
       expect(camera.metadata!.autoExposureState,
           anyOf(AutoExposureState.searching, AutoExposureState.converged));
+    });
+
+    test('automatic white balance replaces manual gains, also after a restart',
+        () async {
+      bool manual() {
+        final m = camera.metadata!;
+        return (m.colourGainRed - 3.5).abs() < 0.05 &&
+            (m.colourGainBlue - 1.1).abs() < 0.05;
+      }
+
+      camera.setColourGains(3.5, 1.1);
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isTrue, reason: 'the gains are applied');
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isTrue, reason: 'the gains survive a restart');
+      camera.whiteBalance = WhiteBalance.auto;
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isFalse, reason: 'automatic again');
+      // both before a frame could take the first of them
+      camera.setColourGains(3.5, 1.1);
+      camera.whiteBalance = WhiteBalance.auto;
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isFalse);
+      camera.setColourGains(3.5, 1.1);
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isTrue);
+      await camera.dispose();
+      camera = PiCamera.open();
+      await camera.capturePhoto(size: Resolution.vga);
+      expect(manual(), isFalse, reason: 'a new session starts automatic');
+    });
+
+    test('a photo waits for a long exposure', () async {
+      final range = camera.info.controls['ExposureTime']!;
+      final longest = Duration(microseconds: (range.max! as num).toInt());
+      const wanted = Duration(seconds: 5);
+      final exposure = longest < wanted ? longest : wanted;
+      camera.exposureTime = exposure;
+      camera.analogueGain = 1;
+      await camera.capturePhoto();
+      // the mode with all pixels can end earlier than the range says: the
+      // OV5647 at 3.1 of 4.6 seconds
+      expect(camera.metadata!.exposureTime.inMilliseconds,
+          inInclusiveRange(2900, exposure.inMilliseconds * 1.05));
+      final files = await camera.captureSequence('${out.path}/long.jpg',
+          count: 1, size: Resolution.vga);
+      expect(files, hasLength(1));
+    });
+
+    test('the state getters do not wait for a photo', () async {
+      final photo = camera.takePhoto('${out.path}/state.jpg');
+      var done = false;
+      final finished = photo.whenComplete(() => done = true);
+      var longest = Duration.zero;
+      while (!done) {
+        final watch = Stopwatch()..start();
+        expect(camera.isRecording, isFalse);
+        expect(camera.isRunning, isFalse);
+        if (watch.elapsed > longest) {
+          longest = watch.elapsed;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await finished;
+      expect(longest, lessThan(const Duration(milliseconds: 100)));
+    });
+
+    test('a refused configuration leaves the camera as it was', () async {
+      // the preview must not be larger than the video
+      const refused = CameraConfig(
+          useCase: CameraUseCase.video,
+          size: Resolution.vga,
+          previewSize: Resolution.hd,
+          hflip: true);
+      final fails = throwsA(isA<PicamException>()
+          .having((e) => e.errorCode, 'errorCode', PicamErrorCode.config));
+      await expectLater(camera.configure(refused), fails);
+      expect(camera.activeConfig, isNull);
+      await camera.start();
+      expect(camera.activeConfig!.hflip, isFalse);
+
+      var count = 0;
+      final subscription = camera.frames().listen((frame) {
+        count++;
+        frame.release();
+      });
+      await expectLater(camera.configure(refused), fails);
+      expect(camera.isRunning, isTrue);
+      expect(camera.activeConfig!.useCase, CameraUseCase.preview);
+      expect(camera.activeConfig!.size, Resolution.vga);
+      count = 0;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(count, greaterThan(10), reason: 'the preview goes on');
+      await subscription.cancel();
     });
 
     test('unsupported control and disposed camera', () async {

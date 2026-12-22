@@ -39,8 +39,13 @@ class _DemoAppState extends State<DemoApp> {
       Picam.reset();
       // 0 is the first camera; a USB webcam comes after the Pi camera
       final camera = await PiCamera.openAsync(demoInt('CAMERA', 0, max: 15));
-      if (demoEnv('ROTATE') == '180') {
-        await camera.flip(horizontal: true, vertical: true);
+      try {
+        if (demoEnv('ROTATE') == '180') {
+          await camera.flip(horizontal: true, vertical: true);
+        }
+      } catch (_) {
+        await camera.dispose();
+        rethrow;
       }
       if (!mounted) {
         await camera.dispose();

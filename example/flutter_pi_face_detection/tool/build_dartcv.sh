@@ -26,6 +26,10 @@ WORK="${2:-$HOME/dartcv_build}"
 # which takes far longer on a Raspberry Pi.
 OPENCV_RELEASE="${OPENCV_RELEASE:-4.12.0.0}"
 OPENCV_DIR="${OPENCV_DIR:-$HOME/opencv-prebuilt}"
+# SHA-256 of the archive of that release; for another one set your own.
+if [ "$OPENCV_RELEASE" = "4.12.0.0" ]; then
+  OPENCV_SHA256="${OPENCV_SHA256:-459d247a6643ac08df8fd87576ea923723baaa9bf3bd276568ead46aa4ce4d15}"
+fi
 OPENCV_URL="https://github.com/rainyl/opencv.full/releases/download/$OPENCV_RELEASE/libopencv-linux-arm64.tar.gz"
 
 LIB="$WORK/libdartcv-$VERSION.so"
@@ -60,13 +64,35 @@ done
 # 1. OpenCV, prebuilt
 if [ ! -f "$OPENCV_DIR/lib/cmake/opencv4/OpenCVConfig.cmake" ]; then
   echo "Downloading OpenCV $OPENCV_RELEASE (about 100 MB) to $OPENCV_DIR ..."
-  mkdir -p "$OPENCV_DIR"
-  curl -fsSL --retry 3 "$OPENCV_URL" | tar xz -C "$OPENCV_DIR"
+  # Downloaded and unpacked beside the final place, and moved there when all
+  # of it is good: a broken download must not look like a complete OpenCV.
+  PART="$OPENCV_DIR.part"
+  rm -rf "$PART"
+  mkdir -p "$PART/tree"
+  curl -fsSL --retry 3 -o "$PART/opencv.tar.gz" "$OPENCV_URL"
+  if [ -n "$OPENCV_SHA256" ]; then
+    echo "$OPENCV_SHA256  $PART/opencv.tar.gz" | sha256sum -c - >/dev/null || {
+      echo "The checksum of $OPENCV_URL is wrong." >&2
+      rm -rf "$PART"
+      exit 1
+    }
+  fi
+  tar xzf "$PART/opencv.tar.gz" -C "$PART/tree"
+  if [ -e "$OPENCV_DIR" ]; then
+    # fails, rather than deleting, when there is something else in it
+    rmdir "$OPENCV_DIR" || {
+      echo "$OPENCV_DIR holds no complete OpenCV. Remove it and try again." >&2
+      exit 1
+    }
+  fi
+  mv "$PART/tree" "$OPENCV_DIR"
+  rm -rf "$PART"
 fi
 
 # 2. A minimal Dart program that uses dartcv4. Running it runs the build hook
 #    of dartcv4, which compiles the library against the OpenCV from step 1.
-PROJECT="$WORK/project"
+#    A directory for each version, so that no older library is picked up.
+PROJECT="$WORK/project-$VERSION"
 mkdir -p "$PROJECT/bin"
 cat > "$PROJECT/pubspec.yaml" <<PUBSPEC
 name: dartcv_build
@@ -112,5 +138,6 @@ if [ -z "$BUILT" ]; then
   echo "The build finished, but libdartcv.so was not found below $PROJECT/.dart_tool." >&2
   exit 1
 fi
-cp "$BUILT" "$LIB"
+cp "$BUILT" "$LIB.part"
+mv "$LIB.part" "$LIB"
 echo "built $LIB"

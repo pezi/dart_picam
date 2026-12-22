@@ -284,6 +284,15 @@ void FramePool::wakeAll()
 
 /* ---- Session: lifecycle -------------------------------------------------- */
 
+namespace {
+/*
+ * Cameras whose last session ended with manual colour gains: as long as the
+ * process lives, libcamera starts the next one from there.
+ */
+std::mutex manual_gains_mutex;
+std::set<std::string> manual_gains_left;
+} // namespace
+
 Session::Session(std::shared_ptr<Camera> camera, int index, std::vector<SensorMode> modes)
 	: camera_(std::move(camera)), index_(index), modes_(std::move(modes)),
 	  pending_(controls::controls)
@@ -305,7 +314,12 @@ Session::Session(std::shared_ptr<Camera> camera, int index, std::vector<SensorMo
 		software_ = !formats.empty() && !has_format(formats, formats::YUV420) &&
 			    (has_format(formats, formats::YUYV) || has_format(formats, formats::MJPEG));
 	}
+	{
+		std::lock_guard<std::mutex> lock(manual_gains_mutex);
+		awb_returning_ = manual_gains_left.erase(camera_->id()) > 0;
+	}
 	camera_->requestCompleted.connect(this, &Session::onRequestCompleted);
+	camera_->disconnected.connect(this, &Session::onDisconnected);
 }
 
 Session::~Session()
@@ -328,7 +342,7 @@ std::string Session::lastError()
 
 int Session::close()
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_)
 		return PICAM_OK;
 	/* a recording is finished first; that it failed is the result */
@@ -343,6 +357,12 @@ int Session::close()
 		callback_ = nullptr;
 	}
 	camera_->requestCompleted.disconnect(this, &Session::onRequestCompleted);
+	camera_->disconnected.disconnect(this, &Session::onDisconnected);
+	{
+		std::scoped_lock locks(control_mutex_, manual_gains_mutex);
+		if (manualWhiteBalance() || awb_returning_)
+			manual_gains_left.insert(camera_->id());
+	}
 	camera_->release();
 	camera_.reset();
 	closed_ = true;
@@ -350,14 +370,23 @@ int Session::close()
 	return result;
 }
 
-int Session::state()
+/* With api_mutex_ held, at the end of every operation. */
+void Session::publishState()
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
 	int state = (configured_ ? 1 : 0) | (running_ ? 2 : 0);
 	if (recording_) {
 		std::lock_guard<std::mutex> rec(record_mutex_);
-		state |= 4 | (record_clock_.paused() ? 8 : 0) | (record_frames_ > 0 ? 16 : 0);
+		state |= 4 | (record_clock_.paused() ? 8 : 0);
 	}
+	published_state_ = state;
+}
+
+int Session::state() const
+{
+	int state = published_state_;
+	/* the encoder counts the frames of a recording between operations */
+	if ((state & 4) && record_frames_ > 0)
+		state |= 16;
 	return state;
 }
 
@@ -365,7 +394,7 @@ int Session::state()
 
 int Session::configure(picam_config_t *cfg)
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	return configureLocked(cfg);
 }
 
@@ -690,7 +719,7 @@ void Session::releaseBuffers()
 
 int Session::start()
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	return startLocked();
 }
 
@@ -709,6 +738,10 @@ int Session::startLocked()
 	if (supported_controls_.count(controls::ExposureTimeMode.id()) &&
 	    supported_controls_.count(controls::AnalogueGainMode.id()))
 		translateControl(initial, PICAM_CTRL_AE_ENABLE, { 1 });
+	/* The same goes for manual colour gains. */
+	if (supported_controls_.count(controls::AwbEnable.id()) &&
+	    supported_controls_.count(controls::ColourGains.id()))
+		translateControl(initial, PICAM_CTRL_AWB_ENABLE, { 1 });
 	{
 		std::lock_guard<std::mutex> lock(control_mutex_);
 		for (const auto &[id, values] : control_values_) {
@@ -722,6 +755,7 @@ int Session::startLocked()
 		}
 		pending_.clear();
 	}
+	awb_frames_ = 0;
 	if (fps_ > 0 && supported_controls_.count(controls::FrameDurationLimits.id()) &&
 	    !initial.contains(controls::FrameDurationLimits.id())) {
 		int64_t duration = static_cast<int64_t>(1e6 / fps_);
@@ -780,7 +814,7 @@ int Session::startLocked()
 
 int Session::stop()
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_)
 		return fail(PICAM_ERR_STATE, "the camera is closed");
 	return stopLocked();
@@ -827,6 +861,18 @@ void Session::onRequestCompleted(Request *request)
 		queue_.push_back({ request, boottime_ns() });
 	}
 	queue_cond_.notify_one();
+}
+
+/* A USB camera was unplugged. No frame arrives any more, so nothing else
+ * would tell the application or a photo that waits for one. */
+void Session::onDisconnected()
+{
+	{
+		std::lock_guard<std::mutex> lock(still_mutex_);
+		disconnected_ = true;
+	}
+	still_cond_.notify_all();
+	postEvent(PICAM_EVENT_ERROR, PICAM_ERR_NO_CAMERA);
 }
 
 void Session::processThread()
@@ -916,9 +962,11 @@ void Session::process(const std::shared_ptr<CompletedRequest> &cr, int64_t arriv
 				std::lock_guard<std::mutex> md(metadata_mutex_);
 				ae_state = metadata_.ae_state;
 			}
+			const auto now = std::chrono::steady_clock::now();
 			bool settled = (manual_exposure_ && manual_gain_) || ae_state == 2 ||
-				       (ae_state < 0 && still_frames_seen_ >= 10) ||
-				       std::chrono::steady_clock::now() >= still_deadline_;
+				       (ae_state < 0 && still_frames_seen_ >= 10) || now >= still_deadline_;
+			if (awb_returning_ && now < still_awb_deadline_)
+				settled = false;
 			if (still_frames_seen_ >= 2 && settled) {
 				still_result_ = cr;
 				still_soft_ = soft;
@@ -1062,8 +1110,30 @@ void Session::updateMetadata(Request *request)
 	last_frame_ns_ = m.sensor_timestamp_ns;
 
 	std::lock_guard<std::mutex> lock(metadata_mutex_);
+	if (awb_returning_) {
+		/*
+		 * The gains stay as they are for some ten frames, until the first
+		 * result is there, and then approach it by a twentieth per frame.
+		 */
+		const int frames = ++awb_frames_;
+		auto same = [](double a, double b) { return std::abs(a - b) <= 0.002 * std::abs(b); };
+		bool stable = have_metadata_ && same(m.colour_gain_r, metadata_.colour_gain_r) &&
+			      same(m.colour_gain_b, metadata_.colour_gain_b);
+		awb_stable_ = stable ? awb_stable_ + 1 : 0;
+		if (frames > 16 && awb_stable_ >= 3)
+			awb_returning_ = false;
+	}
 	metadata_ = m;
 	have_metadata_ = true;
+}
+
+bool Session::manualWhiteBalance() const
+{
+	auto gains = control_values_.find(PICAM_CTRL_COLOUR_GAINS);
+	if (gains != control_values_.end())
+		return gains->second[0] > 0 && gains->second[1] > 0;
+	auto enable = control_values_.find(PICAM_CTRL_AWB_ENABLE);
+	return enable != control_values_.end() && enable->second[0] == 0;
 }
 
 bool Session::planesOf(Request *request, const StreamInfo &info, const uint8_t **y, const uint8_t **u,
@@ -1506,6 +1576,7 @@ int Session::setControl(int id, const double *values, int count)
 		control_values_.erase(PICAM_CTRL_SCALER_CROP);
 	if (id == PICAM_CTRL_SCALER_CROP)
 		control_values_.erase(PICAM_CTRL_ZOOM);
+	const bool manual_wb = manualWhiteBalance();
 	control_values_[id] = v;
 	if (id == PICAM_CTRL_ZOOM || id == PICAM_CTRL_SCALER_CROP) {
 		auto point = control_values_.find(PICAM_CTRL_AF_POINT);
@@ -1522,6 +1593,19 @@ int Session::setControl(int id, const double *values, int count)
 		control_values_.erase(PICAM_CTRL_ANALOGUE_GAIN);
 		manual_exposure_ = false;
 		manual_gain_ = false;
+	}
+	if (id == PICAM_CTRL_AWB_ENABLE && v[0] != 0) {
+		/* auto white balance overrides manual gains, also after a restart */
+		control_values_.erase(PICAM_CTRL_COLOUR_GAINS);
+		/* gains still waiting for a request would win over it; 0 is auto */
+		if (pending_.contains(controls::ColourGains.id()))
+			translateControl(pending_, PICAM_CTRL_COLOUR_GAINS, { 0, 0 });
+	}
+	if (manualWhiteBalance()) {
+		awb_returning_ = false;
+	} else if (manual_wb && supported_controls_.count(controls::ColourGains.id())) {
+		awb_frames_ = 0;
+		awb_returning_ = true;
 	}
 	return PICAM_OK;
 }
@@ -1558,15 +1642,30 @@ int Session::getMetadata(picam_metadata_t *out)
 
 std::shared_ptr<CompletedRequest> Session::waitStill(int timeout_ms, std::shared_ptr<I420Buffer> *soft)
 {
+	/*
+	 * With a long manual exposure every frame takes that long, and the
+	 * camera discards some after a start before it delivers two good ones.
+	 */
+	std::chrono::microseconds exposure{ 0 };
+	{
+		std::lock_guard<std::mutex> ctl(control_mutex_);
+		auto it = control_values_.find(PICAM_CTRL_EXPOSURE_TIME_US);
+		if (it != control_values_.end() && it->second[0] > 0)
+			exposure = std::chrono::microseconds(static_cast<int64_t>(it->second[0]));
+	}
 	std::unique_lock<std::mutex> lock(still_mutex_);
 	still_result_.reset();
 	still_soft_.reset();
 	still_frames_seen_ = 0;
 	still_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+	/* a snapshot of a recording (0) does not wait; else see awb_returning_ */
+	const std::chrono::milliseconds awb_ms{ timeout_ms > 0 && awb_returning_ ? 4000 : 0 };
+	still_awb_deadline_ = still_deadline_ + awb_ms;
 	still_wanted_ = true;
 	/* on top of the settle time, allow for a slow first frame */
-	still_cond_.wait_for(lock, std::chrono::milliseconds(timeout_ms) + std::chrono::seconds(5),
-			     [&] { return still_result_ != nullptr; });
+	still_cond_.wait_for(lock,
+			     std::chrono::milliseconds(timeout_ms) + awb_ms + std::chrono::seconds(5) + 10 * exposure,
+			     [&] { return still_result_ != nullptr || disconnected_; });
 	still_wanted_ = false;
 	*soft = std::move(still_soft_);
 	return std::move(still_result_);
@@ -1574,7 +1673,7 @@ std::shared_ptr<CompletedRequest> Session::waitStill(int timeout_ms, std::shared
 
 int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_t *size)
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_)
 		return fail(PICAM_ERR_STATE, "the camera is closed");
 	if (!data || !size)
@@ -1629,7 +1728,8 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 			v = soft->v();
 		}
 		if (!cr) {
-			result = fail(PICAM_ERR_TIMEOUT, "the camera delivered no frame");
+			result = disconnected_ ? fail(PICAM_ERR_NO_CAMERA, "the camera was disconnected")
+					       : fail(PICAM_ERR_TIMEOUT, "the camera delivered no frame");
 		} else if (!soft && !planesOf(cr->request(), main_, &y, &u, &v)) {
 			result = fail(PICAM_ERR_LIBCAMERA, "the frame buffer is not mapped");
 		} else {
@@ -1668,7 +1768,7 @@ int Session::captureJpeg(const picam_still_opts_t *opts, uint8_t **data, uint32_
 
 int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_)
 		return fail(PICAM_ERR_STATE, "the camera is closed");
 	if (!path || !*path)
@@ -1870,7 +1970,7 @@ int Session::startRecording(const char *path, const picam_video_opts_t *opts)
 
 int Session::setRecordingPaused(bool paused)
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_ || !recording_)
 		return fail(PICAM_ERR_STATE, "no recording is in progress");
 	std::lock_guard<std::mutex> rec(record_mutex_);
@@ -1882,7 +1982,7 @@ int Session::setRecordingPaused(bool paused)
 
 int Session::stopRecording(picam_recording_stats_t *out)
 {
-	std::lock_guard<std::mutex> lock(api_mutex_);
+	ApiLock lock(*this);
 	if (closed_)
 		return fail(PICAM_ERR_STATE, "the camera is closed");
 	return stopRecordingLocked(out);

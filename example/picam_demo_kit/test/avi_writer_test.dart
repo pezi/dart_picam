@@ -60,4 +60,29 @@ void main() {
     MjpegAviWriter(path, fps: 24).close();
     expect(File(path).existsSync(), isFalse);
   });
+
+  test('an export ends at the size limit with a complete film', () async {
+    final frames = [
+      for (var i = 0; i < 6; i++)
+        (File(
+          '${directory.path}/$i.jpg',
+        )..writeAsBytesSync(fakeJpeg(640, 360, extra: 1000))).path,
+    ];
+    final path = '${directory.path}/film.avi';
+    const limit = 224 + 3 * (8 + 1022) + 200;
+    expect(await exportAvi(frames, path, 10, maxBytes: limit), 3);
+    expect(readAviHeader(path).frames, 3);
+    expect(File(path).lengthSync(), lessThanOrEqualTo(limit));
+  });
+
+  test('a failed export leaves no file behind', () async {
+    final good = File('${directory.path}/good.jpg')
+      ..writeAsBytesSync(fakeJpeg(640, 360));
+    final path = '${directory.path}/film.avi';
+    await expectLater(
+      exportAvi([good.path, '${directory.path}/missing.jpg'], path, 10),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(File(path).existsSync(), isFalse);
+  });
 }

@@ -30,7 +30,8 @@ class Scan {
 /// decides whether it is a new scan:
 ///
 /// * A code that stays in front of the camera is one scan. It counts again
-///   when it was away for [holdTime].
+///   when it was away for [holdTime]. That holds for each of several codes
+///   in the picture, of which the reader may find now one, now another.
 /// * A code of a format without a proper check ([CodeFormat.isWeak]) is
 ///   believed when the next picture gives the same.
 class ScanLog {
@@ -58,8 +59,9 @@ class ScanLog {
   ScannedCode? seen;
 
   ScannedCode? _unconfirmed;
-  ScannedCode? _held;
-  DateTime _heldSeen = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// When each code in front of the camera was last read.
+  final Map<(CodeFormat, String), DateTime> _held = {};
   int _misses = 0;
 
   /// Takes what a picture gave: [code], or `null` when no code was read.
@@ -76,18 +78,19 @@ class ScanLog {
     }
     _misses = 0;
     final now = _clock();
-    final held = code.sameAs(_held) && now.difference(_heldSeen) < holdTime;
+    _held.removeWhere((_, seen) => now.difference(seen) >= holdTime);
+    final key = (code.format, code.text);
+    final held = _held.containsKey(key);
     if (code.format.isWeak && !held && !code.sameAs(_unconfirmed)) {
       _unconfirmed = code;
       return null;
     }
     _unconfirmed = null;
     inView = code;
-    _heldSeen = now;
+    _held[key] = now;
     if (held) {
       return null;
     }
-    _held = code;
     final scan = Scan(code, contentOf(code.text, code.format), now);
     scans.insert(0, scan);
     if (scans.length > length) {

@@ -118,7 +118,10 @@ class _PrinterMonitorState extends WebCameraState<PrinterMonitor> {
       final path = '${folder!.path}/print.avi';
       final count = await makeMovie(List.of(frames), path);
       video = File(path);
-      message = 'Saved $count photos and ${video!.path}';
+      message = count < frames.length
+          ? 'The film ends after $count of ${frames.length} photos: '
+                'a file can be 2 GB at most. ${video!.path}'
+          : 'Saved $count photos and ${video!.path}';
     } finally {
       exporting = false;
     }

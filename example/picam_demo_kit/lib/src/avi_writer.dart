@@ -39,7 +39,8 @@ import 'dart:typed_data';
 /// result. All images must have the size of the first one. The file can
 /// grow to 2 GB.
 class MjpegAviWriter {
-  MjpegAviWriter(this.path, {required this.fps})
+  /// [maxBytes] is for tests; the format allows no more than the default.
+  MjpegAviWriter(this.path, {required this.fps, this.maxBytes = _limit})
     : _file = File(path).openSync(mode: FileMode.write);
 
   final String path;
@@ -58,10 +59,19 @@ class MjpegAviWriter {
   static const int _moviStart = 220; // position of the fourcc 'movi'
   static const int _limit = 0x7ff00000;
 
+  /// The largest size of the file.
+  final int maxBytes;
+
   /// Number of images written.
   int get frames => _sizes.length;
 
-  /// Adds an image.
+  /// Whether [jpeg] still fits into the file.
+  bool hasRoomFor(Uint8List jpeg) =>
+      _sizes.isEmpty ||
+      _file.positionSync() + jpeg.length + 16 * (frames + 2) <= maxBytes;
+
+  /// Adds an image. Throws a [StateError] when it does not fit any more, see
+  /// [hasRoomFor].
   void add(Uint8List jpeg) {
     if (_closed) {
       throw StateError('the video is finished');
@@ -77,10 +87,10 @@ class MjpegAviWriter {
         '${_width}x$_height',
       );
     }
-    final position = _file.positionSync();
-    if (position + jpeg.length + 16 * (frames + 2) > _limit) {
+    if (!hasRoomFor(jpeg)) {
       throw StateError('the video would be larger than 2 GB');
     }
+    final position = _file.positionSync();
     final head = ByteData(8)
       ..setUint32(0, 0x63643030, Endian.little) // '00dc'
       ..setUint32(4, jpeg.length, Endian.little);
@@ -107,6 +117,15 @@ class MjpegAviWriter {
       File(path).deleteSync();
       return;
     }
+    try {
+      _finish();
+    } finally {
+      // also when the disk is full
+      _file.closeSync();
+    }
+  }
+
+  void _finish() {
     final moviEnd = _file.positionSync();
     final index = ByteData(8 + 16 * frames)
       ..setUint32(0, 0x31786469, Endian.little) // 'idx1'
@@ -191,8 +210,7 @@ class MjpegAviWriter {
     assert(p == _moviStart + 4);
     _file
       ..setPositionSync(0)
-      ..writeFromSync(h.buffer.asUint8List())
-      ..closeSync();
+      ..writeFromSync(h.buffer.asUint8List());
   }
 }
 
@@ -219,14 +237,37 @@ class MjpegAviWriter {
 }
 
 /// Writes the JPEG files [frames] as the video [path], in the background.
-Future<int> exportAvi(List<String> frames, String path, double fps) async {
-  final writer = MjpegAviWriter(path, fps: fps);
+/// Returns the number of images in it: fewer than [frames] when the video
+/// reached 2 GB, the most an AVI file can hold, and ends there.
+///
+/// After a failure no unfinished file is left behind.
+Future<int> exportAvi(
+  List<String> frames,
+  String path,
+  double fps, {
+  int maxBytes = MjpegAviWriter._limit,
+}) async {
+  final writer = MjpegAviWriter(path, fps: fps, maxBytes: maxBytes);
   try {
     for (final frame in frames) {
-      writer.add(await File(frame).readAsBytes());
+      final jpeg = await File(frame).readAsBytes();
+      if (!writer.hasRoomFor(jpeg)) {
+        break;
+      }
+      writer.add(jpeg);
     }
-  } finally {
     writer.close();
+  } catch (_) {
+    try {
+      writer.close();
+    } catch (_) {
+      // the first error is the one to report
+    }
+    final file = File(path);
+    if (file.existsSync()) {
+      file.deleteSync();
+    }
+    rethrow;
   }
   return writer.frames;
 }

@@ -76,11 +76,11 @@ class _CameraPageState extends State<CameraPage> {
     try {
       // After a hot restart the native library may still hold the camera.
       Picam.reset();
+      _outputDirectory.createSync(recursive: true);
       final camera = await PiCamera.openAsync(
         // 0 is the first camera; a USB webcam comes after the Pi camera
         int.tryParse(Platform.environment['PICAM_DEMO_CAMERA'] ?? '') ?? 0,
       );
-      _outputDirectory.createSync(recursive: true);
       if (!mounted) {
         await camera.dispose();
         return;
@@ -200,6 +200,9 @@ class _CameraPageState extends State<CameraPage> {
 
       await _takePhoto();
       log('photo: $_status');
+      if (_status.startsWith('Failed')) {
+        failed = true;
+      }
       await _toggleRecording();
       await Future<void>.delayed(const Duration(seconds: 3));
       log('preview while recording at ${_fps.toStringAsFixed(1)} fps');
@@ -210,6 +213,10 @@ class _CameraPageState extends State<CameraPage> {
       }
       await Future<void>.delayed(const Duration(seconds: 2));
       log('preview after recording at ${_fps.toStringAsFixed(1)} fps');
+      if (_fps < 5) {
+        failed = true;
+        log('ERROR: the preview did not come back');
+      }
     } catch (e, stack) {
       failed = true;
       log('ERROR: $e\n$stack');

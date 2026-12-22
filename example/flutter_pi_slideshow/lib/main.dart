@@ -111,7 +111,12 @@ class _SlideshowPageState extends State<SlideshowPage> {
       final mirror = Platform.environment['PICAM_DEMO_MIRROR'] != '0';
       final rotate = Platform.environment['PICAM_DEMO_ROTATE'] == '180';
       // a mirrored picture moves the way the person in front of it does
-      await camera.flip(horizontal: mirror != rotate, vertical: rotate);
+      try {
+        await camera.flip(horizontal: mirror != rotate, vertical: rotate);
+      } catch (_) {
+        await camera.dispose();
+        rethrow;
+      }
       if (!mounted) {
         await camera.dispose();
         return;

@@ -52,4 +52,46 @@ void main() {
         .toSet();
     expect(left, {'holiday.mp4', 'holiday.jpg', 'holiday.json'});
   });
+
+  group('pruneClips', () {
+    late List<Clip> clips;
+    setUp(() {
+      clips = [
+        for (var i = 5; i > 0; i--)
+          Clip('${directory.path}/clip_20261208_14000$i', DateTime(2026)),
+      ];
+      for (final clip in clips) {
+        File(clip.video).writeAsBytesSync(List.filled(100, 0));
+      }
+    });
+    List<Clip> prune({int maxClips = 200, int minFree = 0, int? free = 1000}) =>
+        pruneClips(
+          clips,
+          maxClips: maxClips,
+          minFree: minFree,
+          freeBytes: () => free,
+        );
+    int files() => directory.listSync().length;
+
+    test('keeps the newest up to the limit', () {
+      expect(prune(maxClips: 2), clips.sublist(0, 2));
+      expect(files(), 2);
+    });
+
+    test('deletes as many as it takes to have room', () {
+      expect(prune(minFree: 1150), clips.sublist(0, 3));
+      expect(files(), 3);
+    });
+
+    test('deletes nothing when that would not help, or is not known', () {
+      expect(prune(minFree: 5000), clips);
+      expect(prune(minFree: 5000, free: null), clips);
+      expect(files(), 5);
+    });
+
+    test('reads the free space of the disk', () {
+      expect(freeBytes(directory.path), greaterThan(0));
+      expect(freeBytes('${directory.path}/missing'), isNull);
+    });
+  });
 }

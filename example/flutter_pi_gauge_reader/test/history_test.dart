@@ -64,4 +64,10 @@ void main() {
     expect(GaugeLog.load(folder)!.readings, isEmpty);
     expect(log.csv.existsSync(), isTrue);
   });
+
+  test('a clock behind the last reading does not stop the log', () async {
+    await log.append(Reading(time, 4.2));
+    expect(log.due(time.add(const Duration(seconds: 59))), isFalse);
+    expect(log.due(time.subtract(const Duration(days: 3))), isTrue);
+  });
 }

@@ -168,11 +168,12 @@ class StopMotionPageState extends State<StopMotionPage> {
     setState(() => busy = true);
     try {
       final path = '$_directory/film.avi';
-      await exportAvi(frames, path, fps.toDouble());
+      final count = await exportAvi(frames, path, fps.toDouble());
       filmPath = path;
       message =
-          'Saved $path  ·  ${frames.length} photos  ·  '
-          '${(frames.length / fps).toStringAsFixed(1)} s  ·  '
+          'Saved $path  ·  '
+          '${count < frames.length ? 'only $count of ${frames.length} photos fit into 2 GB' : '$count photos'}  ·  '
+          '${(count / fps).toStringAsFixed(1)} s  ·  '
           '${fileSize(File(path).lengthSync())}';
     } catch (e) {
       message = 'The film could not be written: $e';

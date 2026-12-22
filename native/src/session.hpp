@@ -150,7 +150,8 @@ public:
 	int configure(picam_config_t *cfg);
 	int start();
 	int stop();
-	int state();
+	/* As the last finished operation left it. Never blocks. */
+	int state() const;
 
 	int setControl(int id, const double *values, int count);
 	int getControl(int id, double *values, int capacity, int *count);
@@ -188,6 +189,7 @@ private:
 	bool mapBuffers(libcamera::Stream *stream);
 
 	void onRequestCompleted(libcamera::Request *request);
+	void onDisconnected();
 	void processThread();
 	void process(const std::shared_ptr<CompletedRequest> &cr, int64_t arrival_ns);
 	void requeue(libcamera::Request *request, uint64_t generation);
@@ -206,8 +208,25 @@ private:
 	std::vector<SensorMode> modes_;
 	std::set<unsigned int> supported_controls_; /* libcamera control ids */
 	std::atomic<bool> closed_{ false };
+	std::atomic<bool> disconnected_{ false }; /* unplugged */
 
 	std::mutex api_mutex_; /* serialises the public functions */
+	/*
+	 * Holds api_mutex_ for one operation and publishes the state it leaves
+	 * behind, so that state() never waits for a photo or a mode switch.
+	 */
+	class ApiLock
+	{
+	public:
+		explicit ApiLock(Session &session) : session_(session), lock_(session.api_mutex_) {}
+		~ApiLock() { session_.publishState(); }
+
+	private:
+		Session &session_;
+		std::lock_guard<std::mutex> lock_;
+	};
+	void publishState();
+	std::atomic<int> published_state_{ 0 };
 
 	std::mutex error_mutex_;
 	std::string last_error_;
@@ -264,6 +283,16 @@ private:
 	std::atomic<bool> manual_exposure_{ false };
 	std::atomic<bool> manual_gain_{ false };
 
+	/* whether the colour gains in control_values_ are set by hand; needs control_mutex_ */
+	bool manualWhiteBalance() const;
+	/*
+	 * Automatic again after manual colour gains: the camera then needs up to
+	 * three seconds to find its way back, and a photo has to wait for that.
+	 */
+	std::atomic<bool> awb_returning_{ false };
+	std::atomic<int> awb_frames_{ 0 }; /* since then, or since a start */
+	int awb_stable_ = 0;               /* successive frames with hardly a change */
+
 	/* metadata of the last frame */
 	std::mutex metadata_mutex_;
 	picam_metadata_t metadata_{};
@@ -275,6 +304,7 @@ private:
 	bool still_wanted_ = false;
 	int still_frames_seen_ = 0;
 	std::chrono::steady_clock::time_point still_deadline_;
+	std::chrono::steady_clock::time_point still_awb_deadline_;
 	std::shared_ptr<CompletedRequest> still_result_;
 	std::shared_ptr<I420Buffer> still_soft_;
 

@@ -115,4 +115,34 @@ void main() {
     file.writeAsStringSync('not json');
     expect(() => MailConfig.load(file.path), throwsFormatException);
   });
+
+  test('settings that are not UTF-8 are a format error', () {
+    final file = File('${directory.path}/mail.json')
+      ..writeAsBytesSync([...'{"text": "Gr'.codeUnits, 0xfc, 0xdf, 0x65]);
+    expect(() => MailConfig.load(file.path), throwsFormatException);
+  });
+
+  test('an answer that is no text is a failure for the screen', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((socket) {
+      socket
+        ..listen((_) {}, onError: (Object _) {})
+        ..add([0x32, 0x32, 0x30, 0x20, 0xff, 0xfe, 0x0d, 0x0a]);
+    });
+    await expectLater(
+      sendPhoto(
+        config: MailConfig(
+          host: '127.0.0.1',
+          port: server.port,
+          allowInsecure: true,
+          from: 'booth@example.com',
+          timeout: const Duration(seconds: 5),
+        ),
+        recipient: 'guest@example.org',
+        file: photo,
+      ),
+      throwsA(isA<MailFailure>()),
+    );
+  });
 }

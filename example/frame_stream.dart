@@ -31,7 +31,7 @@ Future<void> main(List<String> args) async {
     }
     received++;
     dropped += frame.dropped;
-    if (received == count && !done.isCompleted) {
+    if (received >= count && !done.isCompleted) {
       // RGBA of the pixel in the centre
       final offset =
           (frame.height ~/ 2) * frame.stride + (frame.width ~/ 2) * 4;
