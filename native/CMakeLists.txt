@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(picam VERSION 0.5.1 LANGUAGES CXX)
+project(picam VERSION 0.5.2 LANGUAGES CXX)
 
 # libcamera's public headers need C++20 (std::span).
 set(CMAKE_CXX_STANDARD 20)
@@ -17,6 +17,59 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
 find_package(JPEG REQUIRED)
 find_package(Threads REQUIRED)
+
+# AArch64 already has NEON. On 32-bit ARM it is optional, even on ARMv7.
+# Only add a flag to the two conversion units, including in preview_test.
+set(PICAM_ARM_NEON "AUTO" CACHE STRING "Add ARM32 NEON compiler flags: AUTO, ON or OFF")
+set_property(CACHE PICAM_ARM_NEON PROPERTY STRINGS AUTO ON OFF)
+if(NOT PICAM_ARM_NEON MATCHES "^(AUTO|ON|OFF)$")
+  message(FATAL_ERROR "PICAM_ARM_NEON must be AUTO, ON or OFF")
+endif()
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|ARM|aarch64)")
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles("
+    #ifndef __ARM_NEON
+    #error NEON is not enabled
+    #endif
+    int main() { return 0; }" PICAM_COMPILER_NEON)
+
+  set(picam_add_neon OFF)
+  if(PICAM_COMPILER_NEON)
+    message(STATUS "picam: ARM32 NEON enabled by toolchain")
+  elseif(PICAM_ARM_NEON STREQUAL "ON")
+    set(picam_add_neon ON)
+  elseif(PICAM_ARM_NEON STREQUAL "AUTO" AND NOT CMAKE_CROSSCOMPILING
+         AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(CheckCXXSourceRuns)
+    check_cxx_source_runs("
+      #include <sys/auxv.h>
+      #include <asm/hwcap.h>
+      int main() { return (getauxval(AT_HWCAP) & HWCAP_NEON) ? 0 : 1; }"
+      PICAM_HOST_NEON)
+    if(PICAM_HOST_NEON STREQUAL "1")
+      set(picam_add_neon ON)
+    endif()
+  endif()
+
+  if(picam_add_neon)
+    include(CMakePushCheckState)
+    cmake_push_check_state()
+    string(APPEND CMAKE_REQUIRED_FLAGS " -mfpu=neon")
+    check_cxx_source_compiles("
+      #include <arm_neon.h>
+      int main() { return vgetq_lane_u8(vdupq_n_u8(0), 0); }"
+      PICAM_CAN_ENABLE_NEON)
+    cmake_pop_check_state()
+    if(PICAM_CAN_ENABLE_NEON)
+      set_property(SOURCE src/yuv_convert.cpp src/soft_frame.cpp
+                   APPEND PROPERTY COMPILE_OPTIONS -mfpu=neon)
+      message(STATUS "picam: enabling ARM32 NEON for pixel conversion")
+    elseif(PICAM_ARM_NEON STREQUAL "ON")
+      message(FATAL_ERROR "The compiler cannot build ARM32 NEON intrinsics with -mfpu=neon")
+    endif()
+  endif()
+endif()
 
 # Sound for recordings needs ALSA and Opus. AUTO builds without it when the
 # development packages (libasound2-dev, libopus-dev) are missing.

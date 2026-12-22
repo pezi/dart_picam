@@ -1,3 +1,19 @@
+## 0.5.2
+
+* CMake now detects NEON on native 32-bit ARM Linux builds and enables it
+  for pixel conversion when the CPU and compiler support it. Use
+  `PICAM_ARM_NEON` to override detection for a target board.
+* Added Picam Studio (`dart run example/camera_web.dart`), a Dart web server
+  for camera selection, live preview, camera controls, JPEG photos, silent
+  MP4 recording and downloads. It listens on port 8080 without a login.
+  Use it only on a trusted network.
+* Documented setup, performance and limitations for the NanoPi NEO Air
+  with the FriendlyARM OV5640 and libcamera 0.8.0. Tested Picam Studio
+  on this board at 640×480 and 1280×720.
+
+Rebuild `libpicam.so` to use automatic NEON detection. The native ABI
+remains at version 3.
+
 ## 0.5.1
 
 * Fixed manual colour gains that came back after `whiteBalance = auto` when

@@ -8,7 +8,8 @@
 
 Raspberry Pi camera for Dart: photos, videos, camera information and a live
 frame stream, without a desktop and without Python. For the cameras on the
-CSI connector and for USB webcams.
+CSI connector and for USB webcams. Also supports the
+[NanoPi NEO Air with an OV5640](#nanopi-neo-air-with-an-ov5640).
 
 ## 📖 Introduction
 
@@ -19,7 +20,7 @@ native library, `libpicam.so`, that wraps it in a plain C ABI and is called
 with `dart:ffi`.
 
 * **Photos** as JPEG at full sensor resolution, to a file or into memory
-* **Videos** with the H.264 hardware encoder, as `.mp4` or raw `.h264`
+* **Videos** with hardware H.264 or software OpenH264, as `.mp4` or raw `.h264`
 * **Camera information**: model, sensor size, sensor modes with their frame
   rates, supported controls
 * **Live stream** as RGBA frames, ready for `ui.decodeImageFromPixels`, for
@@ -78,7 +79,8 @@ for the GStreamer packages and H.264 pipeline used in the example.
 
 ## 🏗 Installation
 
-Everything happens on the Raspberry Pi (Raspberry Pi OS Bookworm or Trixie).
+For Raspberry Pi OS Bookworm or Trixie, run these steps on the Raspberry Pi.
+For Armbian, see [NanoPi NEO Air](#nanopi-neo-air-with-an-ov5640).
 
 **Use the latest libcamera available for your Raspberry Pi OS release.**
 On a Zero 2 W running Trixie, libcamera 0.7.2 headers failed to compile
@@ -133,7 +135,7 @@ Check the camera with `rpicam-hello --list-cameras` first if nothing is found.
 
 libcamera does not keep a stable binary interface: every release has a new
 library name (`libcamera.so.0.5`, `libcamera.so.0.8`, ...). A prebuilt
-`libpicam.so` would only work with exactly one release of Raspberry Pi OS.
+`libpicam.so` needs a compatible libcamera ABI and CPU architecture.
 For the same reason **rebuild the library after a system update that brings
 a new libcamera**; dart_picam tells you when the library no longer loads.
 
@@ -151,6 +153,39 @@ In this order:
 7. the system library path (`LD_LIBRARY_PATH`, `/usr/local/lib`, ...)
 
 ## 🪧 Examples
+
+### Picam Studio — browser camera controls
+
+[Picam Studio](example/camera_web.dart) is a Dart CLI server. Select a camera
+from the live device list, adjust its controls and preview at 640×480 or
+1280×720. Capture JPEGs or record silent MP4 video with pause and resume.
+Open a capture in the gallery to review it or download the original file.
+
+After building `libpicam.so` as described above, run from the repository root
+on the camera host. Video requires a hardware H.264 encoder or a build with
+OpenH264.
+
+```sh
+sudo apt install libturbojpeg0
+dart pub get
+dart run example/camera_web.dart
+```
+
+Open `http://<device-ip>:8080/` using one of the IPv4 addresses printed at
+startup. **Use a trusted LAN only.** There is no login. Anyone who can reach
+the server can see the live picture, control the shared camera and download
+captures. Recordings stop after five minutes, including time spent paused.
+Files stay in `$HOME/picam_web` until you remove them. Set `PICAM_WEB_DIR` to
+choose another directory.
+
+On the NanoPi NEO Air with an OV5640 and libcamera's simple pipeline,
+install `v4l-utils` for direct sensor controls. Find the OV5640 subdevice
+with `media-ctl -p -d /dev/media1` (device numbers vary). For example, if
+the sensor is `/dev/v4l-subdev1`, start the server with
+
+```sh
+PICAM_WEB_SENSOR=/dev/v4l-subdev1 dart run example/camera_web.dart
+```
 
 ### Camera information
 
@@ -411,6 +446,63 @@ this board ran at 600 MHz instead of 1400 MHz, and the frame rate of
 `vcgencmd get_throttled` prints `0x0` when all is well. A last digit of 1 or 5
 means undervoltage now. `0x80008` is only the temperature limit of 60 °C,
 where the Pi 3 B+ slows down to 1200 MHz.
+
+### NanoPi NEO Air with an OV5640
+
+The NanoPi NEO Air supports Dart streaming, JPEG photos and software H.264
+recording with the FriendlyARM OV5640 on its parallel DVP connector. This
+is a different camera from the FriendlyARM USB webcam below. The test board
+ran 32-bit Armbian (Ubuntu 26.04, kernel 6.18.70) on an Allwinner H3 with
+512 MB RAM, Dart 3.14.5 for Linux ARM and libcamera 0.8.0.
+
+1. Check that the kernel exposes the OV5640 and `sun6i-csi` capture device.
+   Use `media-ctl` from `v4l-utils` to inspect the media graph, for example
+   `media-ctl -p -d /dev/media1`.
+   On the test board `/dev/video1` was the camera and `/dev/video0` was
+   the Cedrus codec. Give the app user access to the video and media nodes.
+2. Use **libcamera 0.8.0** with the `simple` pipeline. The Ubuntu 26.04
+   package on this board supplied 0.7.0 headers, which did not compile
+   with dart_picam 0.5.1. If building [libcamera from source](https://libcamera.org/getting-started.html),
+   select `-Dpipelines=simple` at Meson setup. Check that
+   `pkg-config --modversion libcamera` finds the intended headers and
+   that the runtime loader can find the matching libraries.
+3. Install CMake, a C++20 compiler, pkg-config, `libjpeg-dev` and
+   `libopenh264-dev`. Build from the dart_picam repository root with one
+   job on this low-memory board, then check the camera and live stream.
+
+   ```bash
+   cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DPICAM_OPENH264=ON
+   cmake --build native/build -j1
+   native/build/picam_cli info
+   native/build/picam_cli frames --size 640x480 --count 61
+   ```
+
+   With the Linux ARM Dart SDK, run `dart pub get` and
+   `dart run example/frame_stream.dart 61 640 480` from the same directory.
+
+**ARMv7 NEON.** On native 32-bit ARM Linux builds, CMake checks the CPU
+and compiler before adding `-mfpu=neon` to the pixel conversion files.
+When cross-compiling for the H3, pass `-DPICAM_ARM_NEON=ON` or enable NEON
+in the target toolchain. The default `AUTO` skips the CPU probe in cross
+builds. `OFF` prevents CMake from adding the flag. Existing toolchain
+flags and AArch64 builds are unaffected. A NEON build requires a NEON CPU.
+
+| Native RGBA preview | Scalar | NEON |
+|---|---:|---:|
+| 640×480 | 4.9 fps | 30.1 fps |
+| 1280×720 | 3.1 fps | 30.4 fps |
+
+These are 61-frame runs with libcamera 0.8.0 and Cortex-A7 release builds.
+The native CMake build with automatic NEON detection matched both NEON
+results. The Dart example received 61 frames at 640×480 and 30.0 fps
+with one reported drop. JPEGs at 640×480 and
+1280×720 decoded successfully. The 640×480 OpenH264 MP4 contained 81
+decodable frames in 2.73 seconds, about 29.6 fps despite a 15 fps request.
+Check the actual frame rate if timing matters.
+
+**Limits.** Full-resolution 2592×1944 capture timed out with the earlier
+0.7 test build and remains unverified on 0.8. The tests covered the Dart
+API and native CLI. Flutter display support was not tested on this board.
 
 ### USB webcams
 
@@ -708,9 +800,9 @@ above uses standalone camera builds.
   native library is thread safe and a camera can be used from any isolate.
 * Photos normally use a still configuration. During recording, the camera
   encodes a live video frame as JPEG without switching modes.
-* Videos use two streams: the main stream goes straight to the hardware
-  encoder as a DMABUF (no copy), a second small stream feeds the GPU texture
-  or is converted to RGBA with NEON for `frames()`.
+* On a Pi camera with hardware encoding, the main stream goes straight
+  to the encoder as a DMA-BUF without copying. A second small stream feeds
+  the GPU texture or is converted to RGBA with NEON for `frames()`.
 * A USB webcam has one stream in YUYV or Motion JPEG. Every frame is
   converted to YUV420 in software (libjpeg-turbo and NEON) and then takes
   the same way; for the encoder it is written into a DMA heap buffer.
@@ -724,8 +816,8 @@ above uses standalone camera builds.
   1920x1080, or the software encoder, see
   [Hardware and software encoder](#hardware-and-software-encoder). Photos
   and the frame stream do not depend on it.
-* The Raspberry Pi 5 is untested: the package has only been run on a
-  Raspberry Pi 3 and 4 and a Zero 2 W.
+* Tested boards include the Raspberry Pi 3, 4 and Zero 2 W and the
+  NanoPi NEO Air. The Raspberry Pi 5 is untested.
 * Snapshots during recording are limited to the video resolution.
 * `greyscale` (`saturation = 0`) is not perfectly grey with a Pi camera on
   a Raspberry Pi 3 or 4: the image processor delivers both colour planes
